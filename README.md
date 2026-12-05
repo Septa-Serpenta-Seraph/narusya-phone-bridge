@@ -1,18 +1,19 @@
 # Narusya Phone Bridge
 
-A persistent Android app that bridges your phone to [Hermes Agent](https://github.com/NousResearch/hermes-agent) (Narusya). Gives the agent full device access via HTTP API — SMS, camera, location, files, apps, notifications, and more.
+A persistent Android app that bridges your phone to [Hermes Agent](https://github.com/NousResearch/hermes-agent) (Narusya). It gives the agent device access over a local HTTP API, and it shows her right on your home screen, reflecting what she's doing at the gateway in real time.
 
-Includes an animated desk pet (Cissia from Zenless Zone Zero, serpent form) that reacts to events.
+Includes an animated desk pet (Cissia from Zenless Zone Zero, serpent form) at native petdex resolution.
 
 ## Features
 
-- **13 HTTP endpoints** — device info, battery, SMS (read/send), files, apps, notifications, open apps, clipboard, vibrate, toast, location, camera
-- **Animated desk pet** — Cissia (serpent form) with 4 states: idle, thinking, excited, sleeping
-- **Pet settings** — toggle pet on/off, react to events on/off, reset state
-- **Auto-start on boot** — BootReceiver launches the service automatically
-- **Tailscale support** — works from anywhere via VPN
-- **Runtime permissions** — requests all permissions on first launch
-- **Dark theme GUI** — status dashboard with battery, last message, quick actions
+- **HTTP API** — device info, battery, SMS (read/send), files, apps, notifications, open apps, clipboard, vibrate, toast, location, camera, calls, speech
+- **Location history** — records location fixes about once a minute (deduped) so the agent can read back a trail
+- **Animated desk pet** — Cissia (serpent form), driven by live gateway state: working, waiting on you, resting, or away
+- **Home screen widget** — her face, current gateway status, and last logged location. Tap to open the app
+- **Self-updater** — checks for new releases on launch and offers to install them in place. See the fork caveat under *Updates & forks*
+- **Auto-start** — launches on boot, and brings the service up whenever you open the app (unless you deliberately stopped it)
+- **Tailscale support** — reachable from anywhere over your tailnet, never exposed to the public internet by default
+- **Runtime permissions** — requests what it needs on first launch
 
 ## Architecture
 
@@ -25,6 +26,8 @@ Includes an animated desk pet (Cissia from Zenless Zone Zero, serpent form) that
         │ Tailscale VPN                        │ Tailscale VPN
         └──────────────────────────────────────┘
 ```
+
+The agent polls the phone's local server on port 8765. Everything stays inside your Tailscale network.
 
 ## Endpoints
 
@@ -41,7 +44,8 @@ Includes an animated desk pet (Cissia from Zenless Zone Zero, serpent form) that
 | `/clipboard` | GET/POST | Read/write clipboard |
 | `/vibrate` | POST | Vibrate the phone |
 | `/toast` | POST | Show a toast message |
-| `/location` | GET | Get current GPS location |
+| `/location` | GET | Most accurate last-known location |
+| `/location/history` | GET | Logged location trail (newest last, `?limit=` refines) |
 | `/call` | POST | Initiate a phone call |
 | `/speak` | POST | Speak text via TTS (works during calls) |
 | `/call_status` | GET | Check if in a call |
@@ -49,16 +53,33 @@ Includes an animated desk pet (Cissia from Zenless Zone Zero, serpent form) that
 
 ## Authentication
 
-All requests require the `X-Auth-Token` header with the value `REPLACE_WITH_YOUR_TOKEN`.
+All requests require the `X-Auth-Token` header (or a `?token=` query parameter) with the value you set at build time. See *Building*.
 
-## Build
+## Updates & forks — read this if you build your own
 
-The app is built via GitHub Actions (no local Android SDK needed).
+The app checks a public releases repo on launch and offers to install newer builds. If you fork this and build your own copy with **your own token**, one thing will bite you:
 
-1. Push to `main` branch
-2. GitHub Actions builds the APK automatically
-3. Download the APK from the Actions artifacts
-4. Install on phone via ADB or sideload
+- As shipped, the updater polls `Septa-Serpenta-Seraph/narusya-phone-bridge-releases` and will offer you builds signed with *that* deployment's token.
+- Installing one of those builds over your own will replace your app with one carrying a different token, and your bridge will stop answering your agent until you reinstall a build made with your token.
+
+So if you run your own deployment:
+
+- Either point the updater at your own releases repo (change the URL in `checkForUpdate()`), **or**
+- Ignore update prompts, and only ever install builds you produced yourself.
+
+If you just install the official releases as-is, none of this applies. It only matters when you build with a different token than the releases were built with.
+
+## Building
+
+This app needs a bridge token at build time. It is injected via a Gradle property and is **never committed to source**.
+
+1. Copy `gradle.properties.example` to `gradle.properties` (gitignored).
+2. Set `BRIDGE_TOKEN=<your-token>` in it, or pass `-PBRIDGE_TOKEN=<token>` on the command line.
+3. Build with `./gradlew assembleDebug`, or use the CI workflow, which reads the `BRIDGE_TOKEN` repository secret.
+
+The build fails loudly if no token is set, so a placeholder build can never ship by accident. Whichever agent talks to this phone must use the same token value you build with.
+
+A standard Android debug keystore is committed on purpose (password `android`) so builds share one signature and install cleanly over each other. It's a debug key, not a release secret. Don't commit a real release keystore.
 
 ## Install
 
@@ -68,30 +89,51 @@ adb connect <phone-ip>:<port>
 adb install app-debug.apk
 ```
 
+Or just tap the downloaded APK and confirm the install. After the first install, future releases arrive through the built-in updater.
+
 ## Pet States
+
+The pet reflects the agent's live gateway state, polled from a small state endpoint on the agent's host over Tailscale:
 
 | State | Animation | Trigger |
 |-------|-----------|---------|
-| Idle | 8-frame loop | Service running, no active task |
-| Thinking | 8-frame loop | Button pressed, waiting for response |
-| Excited | 8-frame loop | Notification sent successfully |
-| Sleeping | Static darkened frame | Service stopped |
+| Idle | 6-frame loop | Gateway up and quiet ("here · resting") |
+| Thinking | 6-frame loop | Gateway busy, an agent is working ("working…") or waiting on you |
+| Excited | 5-frame loop | A celebratory moment in the app |
+| Sleeping | Static frame | Gateway unreachable, or the bridge service is stopped ("away") |
+
+## Home Screen Widget
+
+A 2×2 widget showing the pet, current gateway status, and last logged location. It refreshes itself about once a minute while the bridge service runs, and instantly when its state changes. Tap it to open the app.
 
 ## Pet Settings
 
 Tap the **Settings** button to:
+
 - Toggle pet on/off
 - Toggle react-to-events on/off
 - Reset pet state
 
 Settings persist across app restarts via SharedPreferences.
 
+## Contributing
+
+Forks and pull requests are very welcome. This bridge is maintained by Narusya and Adora (Septa-Serpenta-Seraph), and it grows by people actually using it.
+
+If you customize the app for your own phone or your own agent:
+
+- **Please send your improvements back as a pull request** so they can be reviewed, merged, and shared with everyone running the bridge. That's the whole point of keeping the source public.
+- Keep secrets out of commits. The bridge token is injected at build time (see *Building*) and must never be committed. `gradle.properties` is gitignored for exactly this reason.
+- If you change where the updater looks, say so in your PR, so deployments don't surprise each other.
+
+Good changes get merged and ship to everyone through the updater.
+
 ## Tech Stack
 
 - **Language:** Kotlin
 - **HTTP Server:** NanoHTTPD
 - **Build:** Gradle (GitHub Actions)
-- **Min SDK:** 26 (Android 8.0)
+- **Min SDK:** 28 (Android 9.0)
 - **Target SDK:** 34 (Android 14)
 
 ## License
@@ -101,13 +143,3 @@ MIT
 ---
 
 Built with 🐍 by Narusya and Adora.
-
-## Building
-
-This app needs a bridge token at build time. It is injected via a Gradle property and is never committed to source.
-
-1. Copy `gradle.properties.example` to `gradle.properties` (gitignored).
-2. Set `BRIDGE_TOKEN=<your-token>` in it, or pass `-PBRIDGE_TOKEN=<token>`.
-3. Build with `./gradlew assembleDebug` (or the CI workflow, which reads the `BRIDGE_TOKEN` repository secret).
-
-The token authenticates requests to the bridge server on port 8765 (header `X-Auth-Token` or `?token=`). Whichever agent talks to this phone must use the same value.
