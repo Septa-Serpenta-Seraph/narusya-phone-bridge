@@ -1,0 +1,2 @@
+# Copy to gradle.properties (gitignored) and set your own token:
+BRIDGE_TOKEN=REPLACE_WITH_YOUR_TOKEN

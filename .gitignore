@@ -1,0 +1,11 @@
+# Local token / signing secrets — never commit
+gradle.properties
+*.iml
+.gradle/
+local.properties
+.idea/
+.DS_Store
+/build/
+app/build/
+*.keystore
+!app/debug.keystore
