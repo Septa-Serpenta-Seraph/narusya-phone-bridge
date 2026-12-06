@@ -576,22 +576,21 @@ class BridgeServer(
                     val pi = android.app.PendingIntent.getActivity(context, System.currentTimeMillis().toInt(), alertIntent, android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
                     builder.setFullScreenIntent(pi, true)
                     try {
-                        val pkgIntent = if (chatPackage.isNotEmpty()) context.packageManager.getLaunchIntentForPackage(chatPackage) else null
-                        val contentPi = when {
-                            pkgIntent != null -> {
-                                pkgIntent.flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
-                                android.app.PendingIntent.getActivity(context, System.currentTimeMillis().toInt(), pkgIntent, android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
-                            }
-                            chatUrl.isNotEmpty() -> {
-                                val viewIntent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(chatUrl))
-                                viewIntent.flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK
-                                android.app.PendingIntent.getActivity(context, System.currentTimeMillis().toInt(), viewIntent, android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
-                            }
-                            else -> pi
+                        val tapIntent = android.content.Intent(context, RingTapActivity::class.java).apply {
+                            putExtra("package", chatPackage)
+                            putExtra("url", chatUrl)
+                            putExtra("stop_only", false)
+                            flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
                         }
+                        val contentPi = android.app.PendingIntent.getActivity(context, System.currentTimeMillis().toInt(), tapIntent, android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
                         builder.setContentIntent(contentPi)
+                        val deleteIntent = android.content.Intent(context, RingTapActivity::class.java).apply {
+                            putExtra("stop_only", true)
+                            flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        }
+                        val deletePi = android.app.PendingIntent.getActivity(context, System.currentTimeMillis().toInt(), deleteIntent, android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
+                        builder.setDeleteIntent(deletePi)
                     } catch (e: Exception) { }
-                    try { context.startActivity(alertIntent) } catch (e: Exception) { }
                 } catch (e: Exception) { }
                 val notification = builder
                     .setContentTitle(title)
