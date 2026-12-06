@@ -44,7 +44,7 @@ class MainActivity : Activity() {
     )
 
     private val PERMISSION_REQUEST_CODE = 1001
-    private val token = BuildConfig.BRIDGE_TOKEN
+    private val token: String get() = effectiveBridgeToken(this)
     enum class PetState { IDLE, EXCITED, THINKING, SLEEPING }
 
     private var currentPetState = PetState.SLEEPING
@@ -443,6 +443,31 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun showTokenDialog() {
+        val input = android.widget.EditText(this)
+        input.setText(effectiveBridgeToken(this))
+        input.hint = "Bridge token"
+        input.setSelection(input.text.length)
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Bridge token")
+            .setMessage("Your agent must use this exact value to talk to this phone. Copy it to them, or set your own:")
+            .setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                val v = input.text.toString().trim()
+                if (v.isNotEmpty()) {
+                    getSharedPreferences("pet_settings", MODE_PRIVATE).edit().putString("bridge_token", v).apply()
+                    lastMessage.text = "Bridge token saved"
+                }
+            }
+            .setNeutralButton("Generate new") { _, _ ->
+                val gen = java.util.UUID.randomUUID().toString()
+                getSharedPreferences("pet_settings", MODE_PRIVATE).edit().putString("bridge_token", gen).apply()
+                lastMessage.text = "New bridge token generated"
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun showSettingsDialog() {
         val prefs = getSharedPreferences("pet_settings", MODE_PRIVATE)
         petEnabled = prefs.getBoolean("pet_enabled", true)
@@ -451,7 +476,8 @@ class MainActivity : Activity() {
         val options = arrayOf(
             "Pet: ${if (petEnabled) "ON" else "OFF"}",
             "React to events: ${if (reactToEvents) "ON" else "OFF"}",
-            "Reset pet state"
+            "Reset pet state",
+            "Bridge token"
         )
 
         val dialog = android.app.AlertDialog.Builder(this)
@@ -480,6 +506,9 @@ class MainActivity : Activity() {
                     2 -> {
                         setPetState(PetState.IDLE)
                         lastMessage.text = "Pet state reset"
+                    }
+                    3 -> {
+                        showTokenDialog()
                     }
                 }
             }

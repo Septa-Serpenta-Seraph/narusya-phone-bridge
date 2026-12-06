@@ -40,7 +40,7 @@ class BridgeWidgetProvider : AppWidgetProvider() {
             "thinking" -> Pair(R.drawable.pet_thinking_0, "working\u2026")
             "waiting" -> Pair(R.drawable.pet_thinking_0, "waiting on you")
             "sleeping" -> Pair(R.drawable.pet_sleeping, "away")
-            "idle" -> Pair(R.drawable.pet_frame_0, "here \u00B7 resting")
+            "idle" -> Pair(R.drawable.pet_frame_0, "here \u00B7 with you")
             else -> if (serviceRunningCached(context)) Pair(R.drawable.pet_frame_0, "Bridge running \uD83D\uDC0D")
                     else Pair(R.drawable.pet_sleeping, "Bridge off")
         }

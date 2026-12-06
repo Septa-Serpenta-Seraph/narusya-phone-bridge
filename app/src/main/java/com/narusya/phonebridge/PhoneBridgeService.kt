@@ -35,7 +35,6 @@ class PhoneBridgeService : Service() {
             logHandler.postDelayed(this, 60_000L)
         }
     }
-    private val authToken = BuildConfig.BRIDGE_TOKEN
 
     companion object {
         const val CHANNEL_ID = "phone_bridge_channel"
@@ -63,7 +62,7 @@ class PhoneBridgeService : Service() {
                 Log.e("PhoneBridge", "startForeground failed entirely: ${ignored.message}")
             }
         }
-        server = BridgeServer(this, port, authToken)
+        server = BridgeServer(this, port)
         server?.start()
         Log.i("PhoneBridge", "Server started on port $port")
         logHandler.post(locationLogRunnable)
@@ -164,10 +163,14 @@ internal fun triggerWidgetRefresh(ctx: Context) {
     } catch (e: Exception) { }
 }
 
+internal fun effectiveBridgeToken(ctx: Context): String {
+    val saved = ctx.getSharedPreferences("pet_settings", Context.MODE_PRIVATE).getString("bridge_token", null)
+    return if (saved != null && saved.isNotBlank()) saved else BuildConfig.BRIDGE_TOKEN
+}
+
 class BridgeServer(
     private val context: Context,
-    port: Int,
-    private val authToken: String
+    port: Int
 ) : NanoHTTPD(port) {
 
     override fun serve(session: IHTTPSession): Response {
@@ -176,7 +179,7 @@ class BridgeServer(
 
         // Auth check
         val token = session.headers["x-auth-token"] ?: params["token"]?.firstOrNull()
-        if (token != authToken) {
+        if (token != effectiveBridgeToken(context)) {
             return newFixedLengthResponse(Response.Status.UNAUTHORIZED, "application/json",
                 """{"error":"unauthorized"}""")
         }
