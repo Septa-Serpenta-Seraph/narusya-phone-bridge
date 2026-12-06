@@ -234,7 +234,8 @@ class MainActivity : Activity() {
         } catch (e: Exception) {
             isServiceRunning = false
             val userStopped = getSharedPreferences("pet_settings", MODE_PRIVATE).getBoolean("user_stopped", false)
-            if (!userStopped) {
+            val locGranted = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            if (!userStopped && locGranted) {
                 try {
                     val intent = Intent(this, PhoneBridgeService::class.java)
                     startForegroundService(intent)

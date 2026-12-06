@@ -45,7 +45,24 @@ class PhoneBridgeService : Service() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        startForeground(NOTIF_ID, createNotification())
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                var fgTypes = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                if (Build.VERSION.SDK_INT >= 30) {
+                    fgTypes = fgTypes or android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+                }
+                startForeground(NOTIF_ID, createNotification(), fgTypes)
+            } else {
+                startForeground(NOTIF_ID, createNotification())
+            }
+        } catch (e: Exception) {
+            Log.w("PhoneBridge", "typed startForeground failed, retrying plain: ${e.message}")
+            try {
+                startForeground(NOTIF_ID, createNotification())
+            } catch (ignored: Exception) {
+                Log.e("PhoneBridge", "startForeground failed entirely: ${ignored.message}")
+            }
+        }
         server = BridgeServer(this, port, authToken)
         server?.start()
         Log.i("PhoneBridge", "Server started on port $port")
