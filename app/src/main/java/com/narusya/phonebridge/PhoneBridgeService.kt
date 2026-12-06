@@ -562,6 +562,17 @@ class BridgeServer(
                 } else {
                     Notification.Builder(context)
                 }
+                try {
+                    val alertIntent = android.content.Intent(context, AlertActivity::class.java).apply {
+                        putExtra("title", title)
+                        putExtra("message", message)
+                        putExtra("duration_ms", durationMs.toLong())
+                        flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    }
+                    val pi = android.app.PendingIntent.getActivity(context, System.currentTimeMillis().toInt(), alertIntent, android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
+                    builder.setFullScreenIntent(pi, true)
+                    try { context.startActivity(alertIntent) } catch (e: Exception) { }
+                } catch (e: Exception) { }
                 val notification = builder
                     .setContentTitle(title)
                     .setContentText(message)
@@ -580,6 +591,7 @@ class BridgeServer(
             resp.put("duration_ms", durationMs)
             resp.put("sound", soundKind)
             resp.put("ringing_sound", ringtone != null)
+            resp.put("popup", "fullscreen")
         } catch (e: Exception) {
             resp.put("error", e.message ?: "ring failed")
         }

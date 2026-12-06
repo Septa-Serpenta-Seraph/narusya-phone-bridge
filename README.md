@@ -39,7 +39,7 @@ The agent polls the phone's local server on port 8765. Everything stays inside y
 | `/files` | GET | Browse/read files |
 | `/apps` | GET | List installed apps |
 | `/notify` | POST | Push notification to phone |
-| `/ring` | POST | Ring the phone (sound + buzz pattern + pop-up alert); `/ring_stop` stops it |
+| `/ring` | POST | Ring the phone (sound + buzz pattern + full-screen center alert); `/ring_stop` stops it |
 | `/open` | POST | Launch an app by package name |
 | `/sms` | POST | Send an SMS |
 | `/clipboard` | GET/POST | Read/write clipboard |
