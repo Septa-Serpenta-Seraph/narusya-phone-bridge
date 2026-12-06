@@ -20,6 +20,7 @@ class AlertActivity : Activity() {
         val message = intent.getStringExtra("message") ?: ""
         val durationMs = intent.getLongExtra("duration_ms", 12000L).coerceIn(3000L, 30000L)
         val chatUrl = intent.getStringExtra("url") ?: ""
+        val chatPackage = intent.getStringExtra("package") ?: ""
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
@@ -70,7 +71,18 @@ class AlertActivity : Activity() {
             text = "Open chat"
             setOnClickListener {
                 stopRingViaBridge()
-                if (chatUrl.isNotEmpty()) {
+                var launched = false
+                if (chatPackage.isNotEmpty()) {
+                    try {
+                        val li = packageManager.getLaunchIntentForPackage(chatPackage)
+                        if (li != null) {
+                            li.flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
+                            startActivity(li)
+                            launched = true
+                        }
+                    } catch (e: Exception) { }
+                }
+                if (!launched && chatUrl.isNotEmpty()) {
                     try {
                         val view = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(chatUrl))
                         view.flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK
@@ -89,7 +101,7 @@ class AlertActivity : Activity() {
         val spacer2 = android.view.View(this)
         spacer2.layoutParams = LinearLayout.LayoutParams(1, (20 * dp).toInt())
         card.addView(spacer2)
-        if (chatUrl.isNotEmpty()) {
+        if (chatUrl.isNotEmpty() || chatPackage.isNotEmpty()) {
             card.addView(openChat)
             val spacer3 = android.view.View(this)
             spacer3.layoutParams = LinearLayout.LayoutParams(1, (12 * dp).toInt())

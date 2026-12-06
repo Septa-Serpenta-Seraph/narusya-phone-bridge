@@ -514,6 +514,7 @@ class BridgeServer(
         val durationMs = json.optInt("duration_ms", json.optInt("duration", 12000)).coerceIn(1000, 30000)
         val soundKind = json.optString("sound", "ringtone").lowercase()
         val chatUrl = json.optString("url", "")
+        val chatPackage = json.optString("package", "")
         val resp = JSONObject()
 
         try {
@@ -569,17 +570,24 @@ class BridgeServer(
                         putExtra("message", message)
                         putExtra("duration_ms", durationMs.toLong())
                         putExtra("url", chatUrl)
+                        putExtra("package", chatPackage)
                         flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
                     }
                     val pi = android.app.PendingIntent.getActivity(context, System.currentTimeMillis().toInt(), alertIntent, android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
                     builder.setFullScreenIntent(pi, true)
                     try {
-                        val contentPi = if (chatUrl.isNotEmpty()) {
-                            val viewIntent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(chatUrl))
-                            viewIntent.flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK
-                            android.app.PendingIntent.getActivity(context, System.currentTimeMillis().toInt(), viewIntent, android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
-                        } else {
-                            pi
+                        val pkgIntent = if (chatPackage.isNotEmpty()) context.packageManager.getLaunchIntentForPackage(chatPackage) else null
+                        val contentPi = when {
+                            pkgIntent != null -> {
+                                pkgIntent.flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                android.app.PendingIntent.getActivity(context, System.currentTimeMillis().toInt(), pkgIntent, android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
+                            }
+                            chatUrl.isNotEmpty() -> {
+                                val viewIntent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(chatUrl))
+                                viewIntent.flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                                android.app.PendingIntent.getActivity(context, System.currentTimeMillis().toInt(), viewIntent, android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
+                            }
+                            else -> pi
                         }
                         builder.setContentIntent(contentPi)
                     } catch (e: Exception) { }
@@ -604,7 +612,7 @@ class BridgeServer(
             resp.put("sound", soundKind)
             resp.put("ringing_sound", ringtone != null)
             resp.put("popup", "fullscreen")
-            resp.put("linked", chatUrl.isNotEmpty())
+            resp.put("linked", chatUrl.isNotEmpty() || chatPackage.isNotEmpty())
         } catch (e: Exception) {
             resp.put("error", e.message ?: "ring failed")
         }
