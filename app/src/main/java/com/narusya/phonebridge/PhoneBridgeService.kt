@@ -576,14 +576,7 @@ class BridgeServer(
                     val pi = android.app.PendingIntent.getActivity(context, System.currentTimeMillis().toInt(), alertIntent, android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
                     builder.setFullScreenIntent(pi, true)
                     try {
-                        val tapIntent = android.content.Intent(context, RingTapActivity::class.java).apply {
-                            putExtra("package", chatPackage)
-                            putExtra("url", chatUrl)
-                            putExtra("stop_only", false)
-                            flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
-                        }
-                        val contentPi = android.app.PendingIntent.getActivity(context, System.currentTimeMillis().toInt(), tapIntent, android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
-                        builder.setContentIntent(contentPi)
+                        builder.setContentIntent(pi)
                         val deleteIntent = android.content.Intent(context, RingTapActivity::class.java).apply {
                             putExtra("stop_only", true)
                             flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
