@@ -50,15 +50,17 @@ class AlertActivity : Activity() {
 
         val titleView = TextView(this).apply {
             text = title
-            textSize = 26f
+            textSize = 22f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
         }
         val msgView = TextView(this).apply {
             text = message
-            textSize = 18f
+            textSize = 15f
             setTextColor(Color.parseColor("#FFE8E8F5"))
             gravity = Gravity.CENTER
+            maxLines = 6
+            ellipsize = android.text.TextUtils.TruncateAt.END
         }
         val dismiss = Button(this).apply {
             text = "Dismiss"
@@ -108,6 +110,7 @@ class AlertActivity : Activity() {
             card.addView(spacer3)
         }
         card.addView(dismiss)
+        card.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         root.addView(card)
         setContentView(root)
 

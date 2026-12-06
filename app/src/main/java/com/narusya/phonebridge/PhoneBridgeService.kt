@@ -598,6 +598,7 @@ class BridgeServer(
                     .setContentText(message)
                     .setSmallIcon(android.R.drawable.ic_dialog_alert)
                     .setCategory(Notification.CATEGORY_ALARM)
+                    .setStyle(Notification.BigTextStyle().bigText(message))
                     .setAutoCancel(true)
                     .build()
                 nm.notify(System.currentTimeMillis().toInt(), notification)
