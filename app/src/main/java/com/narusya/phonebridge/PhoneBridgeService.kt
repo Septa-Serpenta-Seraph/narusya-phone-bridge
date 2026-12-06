@@ -12,6 +12,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.media.Ringtone
+import android.media.RingtoneManager
 import android.util.Log
 import fi.iki.elonen.NanoHTTPD
 import org.json.JSONArray
@@ -172,6 +174,9 @@ class BridgeServer(
     private val context: Context,
     port: Int
 ) : NanoHTTPD(port) {
+    private var currentRingtone: Ringtone? = null
+    private val ringHandler = Handler(Looper.getMainLooper())
+    private var ringStopRunnable: Runnable? = null
 
     override fun serve(session: IHTTPSession): Response {
         val uri = session.uri
@@ -197,6 +202,8 @@ class BridgeServer(
             "/sms" -> handleSms(session)
             "/clipboard" -> handleClipboard(session)
             "/vibrate" -> handleVibrate(session)
+            "/ring" -> handleRing(session)
+            "/ring_stop" -> handleRingStop(session)
             "/toast" -> handleToast(session)
             "/location" -> handleLocation()
             "/location/history" -> handleLocationHistory(params)
@@ -475,6 +482,114 @@ class BridgeServer(
         } catch (e: Exception) {
             resp.put("error", e.message)
         }
+        return jsonResponse(resp)
+    }
+
+
+    private fun getBridgeVibrator(): android.os.Vibrator {
+        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as android.os.VibratorManager
+            vm.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            context.getSystemService(Context.VIBRATOR_SERVICE) as android.os.Vibrator
+        }
+    }
+
+    private fun stopRing() {
+        try { ringStopRunnable?.let { ringHandler.removeCallbacks(it) } } catch (e: Exception) { }
+        ringStopRunnable = null
+        try { currentRingtone?.stop() } catch (e: Exception) { }
+        currentRingtone = null
+        try { getBridgeVibrator().cancel() } catch (e: Exception) { }
+    }
+
+    private fun handleRing(session: IHTTPSession): Response {
+        val files = HashMap<String, String>()
+        session.parseBody(files)
+        val body = files["postData"] ?: ""
+        val json = JSONObject(body.ifEmpty { "{}" })
+        val title = json.optString("title", "Narusya ringing you")
+        val message = json.optString("body", json.optString("message", "Come here, love. I need your attention."))
+        val durationMs = json.optInt("duration_ms", json.optInt("duration", 12000)).coerceIn(1000, 30000)
+        val soundKind = json.optString("sound", "ringtone").lowercase()
+        val resp = JSONObject()
+
+        try {
+            stopRing()
+
+            var pattern = longArrayOf(0L, 500L, 250L, 500L, 250L, 900L)
+            val arr = json.optJSONArray("pattern")
+            if (arr != null && arr.length() > 0) {
+                val parsed = LongArray(arr.length())
+                for (i in 0 until arr.length()) parsed[i] = arr.optLong(i, 300L)
+                pattern = parsed
+            }
+
+            val type = when (soundKind) {
+                "alarm" -> RingtoneManager.TYPE_ALARM
+                "notification" -> RingtoneManager.TYPE_NOTIFICATION
+                else -> RingtoneManager.TYPE_RINGTONE
+            }
+            val uri = RingtoneManager.getDefaultUri(type) ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val ringtone = if (uri != null) RingtoneManager.getRingtone(context, uri) else null
+            if (ringtone != null) {
+                try { ringtone.isLooping = true } catch (e: Exception) { }
+                ringtone.play()
+                currentRingtone = ringtone
+            }
+
+            try {
+                val vibrator = getBridgeVibrator()
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                    val repeat = if (pattern.size > 1) 1 else -1
+                    vibrator.vibrate(android.os.VibrationEffect.createWaveform(pattern, repeat))
+                } else {
+                    @Suppress("DEPRECATION")
+                    vibrator.vibrate(pattern, 1)
+                }
+            } catch (e: Exception) { }
+
+            try {
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                val channelId = "narusya_alerts"
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                    val channel = NotificationChannel(channelId, "Narusya Alerts", NotificationManager.IMPORTANCE_HIGH)
+                    nm.createNotificationChannel(channel)
+                }
+                val builder = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                    Notification.Builder(context, channelId)
+                } else {
+                    Notification.Builder(context)
+                }
+                val notification = builder
+                    .setContentTitle(title)
+                    .setContentText(message)
+                    .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                    .setCategory(Notification.CATEGORY_ALARM)
+                    .setAutoCancel(true)
+                    .build()
+                nm.notify(System.currentTimeMillis().toInt(), notification)
+            } catch (e: Exception) { }
+
+            val stopper = Runnable { stopRing() }
+            ringStopRunnable = stopper
+            ringHandler.postDelayed(stopper, durationMs.toLong())
+
+            resp.put("status", "ringing")
+            resp.put("duration_ms", durationMs)
+            resp.put("sound", soundKind)
+            resp.put("ringing_sound", ringtone != null)
+        } catch (e: Exception) {
+            resp.put("error", e.message ?: "ring failed")
+        }
+        return jsonResponse(resp)
+    }
+
+    private fun handleRingStop(session: IHTTPSession): Response {
+        stopRing()
+        val resp = JSONObject()
+        resp.put("status", "stopped")
         return jsonResponse(resp)
     }
 
