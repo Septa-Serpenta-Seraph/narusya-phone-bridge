@@ -513,6 +513,7 @@ class BridgeServer(
         val message = json.optString("body", json.optString("message", "Come here, love. I need your attention."))
         val durationMs = json.optInt("duration_ms", json.optInt("duration", 12000)).coerceIn(1000, 30000)
         val soundKind = json.optString("sound", "ringtone").lowercase()
+        val chatUrl = json.optString("url", "")
         val resp = JSONObject()
 
         try {
@@ -567,10 +568,21 @@ class BridgeServer(
                         putExtra("title", title)
                         putExtra("message", message)
                         putExtra("duration_ms", durationMs.toLong())
+                        putExtra("url", chatUrl)
                         flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
                     }
                     val pi = android.app.PendingIntent.getActivity(context, System.currentTimeMillis().toInt(), alertIntent, android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
                     builder.setFullScreenIntent(pi, true)
+                    try {
+                        val contentPi = if (chatUrl.isNotEmpty()) {
+                            val viewIntent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(chatUrl))
+                            viewIntent.flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                            android.app.PendingIntent.getActivity(context, System.currentTimeMillis().toInt(), viewIntent, android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
+                        } else {
+                            pi
+                        }
+                        builder.setContentIntent(contentPi)
+                    } catch (e: Exception) { }
                     try { context.startActivity(alertIntent) } catch (e: Exception) { }
                 } catch (e: Exception) { }
                 val notification = builder
@@ -592,6 +604,7 @@ class BridgeServer(
             resp.put("sound", soundKind)
             resp.put("ringing_sound", ringtone != null)
             resp.put("popup", "fullscreen")
+            resp.put("linked", chatUrl.isNotEmpty())
         } catch (e: Exception) {
             resp.put("error", e.message ?: "ring failed")
         }

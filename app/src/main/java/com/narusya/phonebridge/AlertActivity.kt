@@ -19,6 +19,7 @@ class AlertActivity : Activity() {
         val title = intent.getStringExtra("title") ?: "Narusya"
         val message = intent.getStringExtra("message") ?: ""
         val durationMs = intent.getLongExtra("duration_ms", 12000L).coerceIn(3000L, 30000L)
+        val chatUrl = intent.getStringExtra("url") ?: ""
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
@@ -60,7 +61,24 @@ class AlertActivity : Activity() {
         }
         val dismiss = Button(this).apply {
             text = "Dismiss"
-            setOnClickListener { finish() }
+            setOnClickListener {
+                stopRingViaBridge()
+                finish()
+            }
+        }
+        val openChat = Button(this).apply {
+            text = "Open chat"
+            setOnClickListener {
+                stopRingViaBridge()
+                if (chatUrl.isNotEmpty()) {
+                    try {
+                        val view = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(chatUrl))
+                        view.flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                        startActivity(view)
+                    } catch (e: Exception) { }
+                }
+                finish()
+            }
         }
 
         card.addView(titleView)
@@ -71,10 +89,31 @@ class AlertActivity : Activity() {
         val spacer2 = android.view.View(this)
         spacer2.layoutParams = LinearLayout.LayoutParams(1, (20 * dp).toInt())
         card.addView(spacer2)
+        if (chatUrl.isNotEmpty()) {
+            card.addView(openChat)
+            val spacer3 = android.view.View(this)
+            spacer3.layoutParams = LinearLayout.LayoutParams(1, (12 * dp).toInt())
+            card.addView(spacer3)
+        }
         card.addView(dismiss)
         root.addView(card)
         setContentView(root)
 
         Handler(Looper.getMainLooper()).postDelayed({ finish() }, durationMs)
+    }
+
+    private fun stopRingViaBridge() {
+        Thread {
+            try {
+                val u = java.net.URL("http://127.0.0.1:8765/ring_stop?token=" + effectiveBridgeToken(this))
+                (u.openConnection() as java.net.HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 2000
+                    readTimeout = 2000
+                    try { inputStream?.close() } catch (e: Exception) { }
+                    disconnect()
+                }
+            } catch (e: Exception) { }
+        }.start()
     }
 }
