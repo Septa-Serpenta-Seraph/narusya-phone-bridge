@@ -480,6 +480,39 @@ class BridgeServer(
         return jsonResponse(resp)
     }
 
+    private fun normalizePhoneNumber(raw: String): String {
+        val t = raw.trim()
+        val digits = t.filter { it.isDigit() }
+        return if (t.startsWith("+")) "+" + digits else digits
+    }
+
+    private fun smsManagerForSend(): Pair<android.telephony.SmsManager, Int> {
+        var subId = -1
+        try {
+            subId = android.telephony.SubscriptionManager.getDefaultSmsSubscriptionId()
+        } catch (e: Exception) {
+        }
+        if (subId < 0) {
+            try {
+                val sm = context.getSystemService(android.telephony.SubscriptionManager::class.java)
+                val list = sm?.activeSubscriptionInfoList
+                if (!list.isNullOrEmpty()) subId = list[0].subscriptionId
+            } catch (e: Exception) {
+            }
+        }
+        val fallback = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            context.getSystemService(android.telephony.SmsManager::class.java)
+        } else {
+            @Suppress("DEPRECATION") android.telephony.SmsManager.getDefault()
+        }
+        val mgr = if (subId >= 0 && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            android.telephony.SmsManager.getSmsManagerForSubscriptionId(subId)
+        } else {
+            fallback
+        }
+        return Pair(mgr, subId)
+    }
+
     private fun handleSms(session: IHTTPSession): Response {
         val files = HashMap<String, String>()
         session.parseBody(files)
@@ -495,13 +528,9 @@ class BridgeServer(
         }
 
         try {
-            val smsManager = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                context.getSystemService(android.telephony.SmsManager::class.java)
-            } else {
-                @Suppress("DEPRECATION")
-                android.telephony.SmsManager.getDefault()
-            }
-            smsManager.sendTextMessage(to, null, message, null, null)
+            val (smsManager, subId) = smsManagerForSend()
+            smsManager.sendTextMessage(normalizePhoneNumber(to), null, message, null, null)
+            resp.put("sub_id", subId)
             resp.put("status", "sent")
             resp.put("to", to)
         } catch (e: Exception) {
