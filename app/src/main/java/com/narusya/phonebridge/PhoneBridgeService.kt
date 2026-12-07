@@ -83,18 +83,54 @@ class PhoneBridgeService : Service() {
         super.onDestroy()
     }
 
+    private fun logLocation(loc: android.location.Location) {
+        if (loc.time <= lastLoggedTime) return
+        lastLoggedTime = loc.time
+        val obj = JSONObject()
+        obj.put("ts", loc.time)
+        obj.put("lat", loc.latitude)
+        obj.put("lng", loc.longitude)
+        obj.put("accuracy", loc.accuracy.toDouble())
+        obj.put("provider", loc.provider ?: "unknown")
+        try {
+            bridgeLocationLogFile(this).appendText(obj.toString() + "\n")
+        } catch (e: Exception) {
+            Log.w("PhoneBridge", "location write failed: ${e.message}")
+        }
+    }
+
     private fun captureAndLogLocation() {
         try {
-            val loc = bestLastKnownLocation(this) ?: return
-            if (loc.time <= lastLoggedTime) return
-            lastLoggedTime = loc.time
-            val obj = JSONObject()
-            obj.put("ts", loc.time)
-            obj.put("lat", loc.latitude)
-            obj.put("lng", loc.longitude)
-            obj.put("accuracy", loc.accuracy.toDouble())
-            obj.put("provider", loc.provider ?: "unknown")
-            bridgeLocationLogFile(this).appendText(obj.toString() + "\n")
+            val lm = getSystemService(Context.LOCATION_SERVICE) as android.location.LocationManager
+            val last = bestLastKnownLocation(this)
+            val now = System.currentTimeMillis()
+            if (last != null && now - last.time < 120_000L) {
+                logLocation(last)
+                return
+            }
+            val provider = when {
+                lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) -> android.location.LocationManager.GPS_PROVIDER
+                lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER) -> android.location.LocationManager.NETWORK_PROVIDER
+                else -> null
+            }
+            if (provider == null) {
+                if (last != null) logLocation(last)
+                return
+            }
+            val listener = object : android.location.LocationListener {
+                override fun onLocationChanged(loc: android.location.Location) {
+                    try { lm.removeUpdates(this) } catch (e: Exception) {}
+                    logLocation(loc)
+                }
+                override fun onProviderEnabled(provider: String) {}
+                override fun onProviderDisabled(provider: String) {}
+                @Deprecated("Deprecated in Java")
+                override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
+            }
+            lm.requestLocationUpdates(provider, 0L, 0f, listener, Looper.getMainLooper())
+            Handler(Looper.getMainLooper()).postDelayed({
+                try { lm.removeUpdates(listener) } catch (e: Exception) {}
+            }, 15_000L)
         } catch (e: Exception) {
             Log.w("PhoneBridge", "location log failed: ${e.message}")
         }
