@@ -37,12 +37,13 @@ The agent polls the phone's local server on port 8765. Everything stays inside y
 | `/battery` | GET | Battery level and charging status |
 | `/texts` | GET | Read SMS messages |
 | `/contacts` | GET | Look up phone numbers by contact name (`?q=name` substring filter, `?limit=`); requires the contacts permission |
+| `/siminfo` | GET | List SIM subscriptions (sub_id + carrier) and the default SMS subscription |
 | `/files` | GET | Browse/read files |
 | `/apps` | GET | List installed apps |
 | `/notify` | POST | Push notification to phone |
 | `/ring` | POST | Ring the phone (sound + buzz pattern + full-screen center alert; optional `url` deep-link and/or `package` app launch for the tap/Open chat button); `/ring_stop` stops it |
 | `/open` | POST | Launch an app by package name |
-| `/sms` | POST | Send an SMS |
+| `/sms` | POST | Send an SMS (optional `sub_id`; blocks until the radio confirms — response reports `sent_confirmed`/`failed` + `result_code`) |
 | `/clipboard` | GET/POST | Read/write clipboard |
 | `/vibrate` | POST | Vibrate the phone |
 | `/toast` | POST | Show a toast message |

@@ -231,6 +231,7 @@ class BridgeServer(
             "/battery" -> handleBattery()
             "/texts" -> handleTexts(params)
             "/contacts" -> handleContacts(params)
+            "/siminfo" -> handleSimInfo()
             "/files" -> handleFiles(params)
             "/apps" -> handleApps()
             "/screenshot" -> handleScreenshot()
@@ -486,11 +487,13 @@ class BridgeServer(
         return if (t.startsWith("+")) "+" + digits else digits
     }
 
-    private fun smsManagerForSend(): Pair<android.telephony.SmsManager, Int> {
-        var subId = -1
-        try {
-            subId = android.telephony.SubscriptionManager.getDefaultSmsSubscriptionId()
-        } catch (e: Exception) {
+    private fun smsManagerForSend(preferredSub: Int = -1): Pair<android.telephony.SmsManager, Int> {
+        var subId = preferredSub
+        if (subId < 0) {
+            try {
+                subId = android.telephony.SubscriptionManager.getDefaultSmsSubscriptionId()
+            } catch (e: Exception) {
+            }
         }
         if (subId < 0) {
             try {
@@ -513,6 +516,33 @@ class BridgeServer(
         return Pair(mgr, subId)
     }
 
+    private fun handleSimInfo(): Response {
+        val json = JSONObject()
+        try {
+            val sm = context.getSystemService(android.telephony.SubscriptionManager::class.java)
+            val arr = JSONArray()
+            val list = sm?.activeSubscriptionInfoList
+            if (list != null) {
+                for (info in list) {
+                    val o = JSONObject()
+                    o.put("sub_id", info.subscriptionId)
+                    o.put("carrier", info.carrierName?.toString() ?: "")
+                    arr.put(o)
+                }
+            }
+            json.put("subscriptions", arr)
+            json.put("count", arr.length())
+            try {
+                json.put("default_sms_sub", android.telephony.SubscriptionManager.getDefaultSmsSubscriptionId())
+            } catch (e: Exception) {
+                json.put("default_sms_sub", -1)
+            }
+        } catch (e: Exception) {
+            json.put("error", e.message)
+        }
+        return jsonResponse(json)
+    }
+
     private fun handleSms(session: IHTTPSession): Response {
         val files = HashMap<String, String>()
         session.parseBody(files)
@@ -520,6 +550,7 @@ class BridgeServer(
         val json = JSONObject(body.ifEmpty { "{}" })
         val to = json.optString("to", "")
         val message = json.optString("message", "")
+        val wantSub = json.optInt("sub_id", -1)
         val resp = JSONObject()
 
         if (to.isEmpty() || message.isEmpty()) {
@@ -527,14 +558,55 @@ class BridgeServer(
             return jsonResponse(resp)
         }
 
+        var receiver: android.content.BroadcastReceiver? = null
         try {
-            val (smsManager, subId) = smsManagerForSend()
-            smsManager.sendTextMessage(normalizePhoneNumber(to), null, message, null, null)
+            val (smsManager, subId) = smsManagerForSend(wantSub)
+            val dest = normalizePhoneNumber(to)
+            val parts = smsManager.divideMessage(message)
+            val action = "com.narusya.phonebridge.SMS_SENT." + System.nanoTime()
+            val latch = java.util.concurrent.CountDownLatch(parts.size)
+            var worst = android.app.Activity.RESULT_OK
+            val recv = object : android.content.BroadcastReceiver() {
+                override fun onReceive(ctx: Context?, intent: Intent?) {
+                    val rc = resultCode
+                    synchronized(latch) {
+                        if (rc != android.app.Activity.RESULT_OK) worst = rc
+                    }
+                    latch.countDown()
+                }
+            }
+            receiver = recv
+            val filter = android.content.IntentFilter(action)
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                context.registerReceiver(recv, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                context.registerReceiver(recv, filter)
+            }
+            val sentIntents = ArrayList<android.app.PendingIntent>()
+            for (i in parts.indices) {
+                sentIntents.add(
+                    android.app.PendingIntent.getBroadcast(
+                        context, i, Intent(action),
+                        android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+                    )
+                )
+            }
+            smsManager.sendMultipartTextMessage(dest, null, parts, sentIntents, null)
+            val finished = latch.await(15, java.util.concurrent.TimeUnit.SECONDS)
             resp.put("sub_id", subId)
-            resp.put("status", "sent")
             resp.put("to", to)
+            if (!finished) {
+                resp.put("status", "unknown_timeout")
+            } else if (worst == android.app.Activity.RESULT_OK) {
+                resp.put("status", "sent_confirmed")
+            } else {
+                resp.put("status", "failed")
+                resp.put("result_code", worst)
+            }
         } catch (e: Exception) {
             resp.put("error", e.message)
+        } finally {
+            try { receiver?.let { context.unregisterReceiver(it) } } catch (e: Exception) {}
         }
         return jsonResponse(resp)
     }
