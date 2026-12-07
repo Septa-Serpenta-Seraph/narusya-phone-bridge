@@ -566,11 +566,18 @@ class BridgeServer(
             val action = "com.narusya.phonebridge.SMS_SENT." + System.nanoTime()
             val latch = java.util.concurrent.CountDownLatch(parts.size)
             var worst = android.app.Activity.RESULT_OK
+            var partsConfirmed = 0
+            var anyOk = false
             val recv = object : android.content.BroadcastReceiver() {
                 override fun onReceive(ctx: Context?, intent: Intent?) {
                     val rc = resultCode
                     synchronized(latch) {
-                        if (rc != android.app.Activity.RESULT_OK) worst = rc
+                        if (rc == android.app.Activity.RESULT_OK) {
+                            partsConfirmed++
+                            anyOk = true
+                        } else {
+                            worst = rc
+                        }
                     }
                     latch.countDown()
                 }
@@ -586,22 +593,34 @@ class BridgeServer(
             for (i in parts.indices) {
                 sentIntents.add(
                     android.app.PendingIntent.getBroadcast(
-                        context, i, Intent(action),
+                        context, i, Intent(action).setPackage(context.packageName),
                         android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
                     )
                 )
             }
             smsManager.sendMultipartTextMessage(dest, null, parts, sentIntents, null)
-            val finished = latch.await(15, java.util.concurrent.TimeUnit.SECONDS)
+            val finished = latch.await(20, java.util.concurrent.TimeUnit.SECONDS)
+            val pc: Int
+            val okAny: Boolean
+            val worstNow: Int
+            synchronized(latch) {
+                pc = partsConfirmed
+                okAny = anyOk
+                worstNow = worst
+            }
             resp.put("sub_id", subId)
             resp.put("to", to)
-            if (!finished) {
-                resp.put("status", "unknown_timeout")
-            } else if (worst == android.app.Activity.RESULT_OK) {
+            resp.put("parts_confirmed", pc)
+            resp.put("parts_total", parts.size)
+            if (finished && worstNow == android.app.Activity.RESULT_OK) {
                 resp.put("status", "sent_confirmed")
-            } else {
+            } else if (okAny) {
+                resp.put("status", "sent_confirmed")
+            } else if (finished) {
                 resp.put("status", "failed")
-                resp.put("result_code", worst)
+                resp.put("result_code", worstNow)
+            } else {
+                resp.put("status", "unknown_timeout")
             }
         } catch (e: Exception) {
             resp.put("error", e.message)
