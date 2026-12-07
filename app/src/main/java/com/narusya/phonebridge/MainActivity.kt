@@ -40,6 +40,7 @@ class MainActivity : Activity() {
         Manifest.permission.READ_MEDIA_VIDEO,
         Manifest.permission.READ_MEDIA_AUDIO,
         Manifest.permission.CALL_PHONE,
+        Manifest.permission.READ_CONTACTS,
         Manifest.permission.VIBRATE
     )
 

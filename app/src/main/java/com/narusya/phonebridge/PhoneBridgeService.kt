@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.provider.ContactsContract
 import android.media.Ringtone
 import android.media.RingtoneManager
 import android.util.Log
@@ -193,6 +194,7 @@ class BridgeServer(
             "/device" -> handleDevice()
             "/battery" -> handleBattery()
             "/texts" -> handleTexts(params)
+            "/contacts" -> handleContacts(params)
             "/files" -> handleFiles(params)
             "/apps" -> handleApps()
             "/screenshot" -> handleScreenshot()
@@ -263,6 +265,48 @@ class BridgeServer(
         }
 
         json.put("messages", arr)
+        json.put("count", arr.length())
+        return jsonResponse(json)
+    }
+
+    private fun handleContacts(params: Map<String, List<String>>): Response {
+        val limit = params["limit"]?.firstOrNull()?.toIntOrNull() ?: 200
+        val query = params["q"]?.firstOrNull()?.trim()?.lowercase() ?: ""
+        val json = JSONObject()
+        val arr = JSONArray()
+        try {
+            val uri = ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+            val projection = arrayOf(
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                ContactsContract.CommonDataKinds.Phone.NUMBER
+            )
+            val sel: String? = if (query.isNotEmpty()) "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?" else null
+            val selArgs: Array<String>? = if (query.isNotEmpty()) arrayOf("%$query%") else null
+            val cursor = context.contentResolver.query(
+                uri, projection, sel, selArgs,
+                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
+            )
+            val seen = HashSet<String>()
+            cursor?.use {
+                val nameIdx = it.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+                val numIdx = it.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                while (it.moveToNext() && arr.length() < limit) {
+                    val name = it.getString(nameIdx) ?: ""
+                    val number = it.getString(numIdx) ?: ""
+                    if (number.isEmpty()) continue
+                    if (!seen.add("$name|$number")) continue
+                    val obj = JSONObject()
+                    obj.put("name", name)
+                    obj.put("number", number)
+                    arr.put(obj)
+                }
+            }
+        } catch (e: SecurityException) {
+            json.put("error", "contacts permission not granted: ${e.message}")
+        } catch (e: Exception) {
+            json.put("error", e.message)
+        }
+        json.put("contacts", arr)
         json.put("count", arr.length())
         return jsonResponse(json)
     }
