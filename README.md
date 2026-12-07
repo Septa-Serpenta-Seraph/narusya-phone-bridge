@@ -36,6 +36,7 @@ The agent polls the phone's local server on port 8765. Everything stays inside y
 | `/device` | GET | Device info (model, Android version, etc.) |
 | `/battery` | GET | Battery level and charging status |
 | `/texts` | GET | Read SMS messages |
+| `/contacts` | GET | Look up phone numbers by contact name (`?q=name` substring filter, `?limit=`); requires the contacts permission |
 | `/files` | GET | Browse/read files |
 | `/apps` | GET | List installed apps |
 | `/notify` | POST | Push notification to phone |
