@@ -41,7 +41,12 @@ class MainActivity : Activity() {
     private lateinit var btnLlmDelete: Button
     private var llmEvals: List<ModelEvaluation> = emptyList()
     private var llmSpecs: DeviceSpecs? = null
-    private var llmDownloading: Boolean = false
+    private val llmTick = object : Runnable {
+        override fun run() {
+            if (::llmSpinner.isInitialized) refreshLlmUi()
+            handler.postDelayed(this, 700)
+        }
+    }
     private var isServiceRunning = false
     private val handler = Handler(Looper.getMainLooper())
     private val PERMISSIONS = arrayOf(
@@ -123,6 +128,16 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         syncPetFromGateway()
+        if (::llmSpinner.isInitialized) {
+            refreshLlmUi()
+            handler.removeCallbacks(llmTick)
+            handler.postDelayed(llmTick, 700)
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        handler.removeCallbacks(llmTick)
     }
 
     private fun syncPetFromGateway() {
@@ -195,6 +210,8 @@ class MainActivity : Activity() {
             updateStatus("Service running on port 8765", true)
             setPetState(PetState.IDLE)
             startPolling()
+            handler.removeCallbacks(llmTick)
+            handler.postDelayed(llmTick, 700)
         }
 
         btnStop.setOnClickListener {
@@ -297,27 +314,14 @@ class MainActivity : Activity() {
 
         btnLlmDownload.setOnClickListener {
             val preset = selectedPreset() ?: return@setOnClickListener
-            if (ModelStore.downloaded(this, preset)) {
-                llmStatusText.text = "Already downloaded: ${preset.fileName}"
+            if (ModelStore.state.running || ModelStore.downloaded(this, preset)) {
+                refreshLlmUi()
                 return@setOnClickListener
             }
-            llmDownloading = true
-            llmProgress.visibility = View.VISIBLE
-            llmProgress.isIndeterminate = false
-            llmProgress.max = 100
-            llmProgress.progress = 0
-            refreshLlmUi()
             ModelStore.download(this, preset,
-                onProgress = { pct -> handler.post {
-                    llmProgress.progress = pct
-                    llmStatusText.text = "Downloading ${preset.displayName}: $pct%"
-                } },
-                onDone = { ok, err -> handler.post {
-                    llmDownloading = false
-                    llmProgress.visibility = View.GONE
-                    llmStatusText.text = if (ok) "Downloaded ${preset.fileName} — tap Load" else "Download failed: ${err ?: "unknown error"}"
-                    refreshLlmUi()
-                } })
+                onProgress = { handler.post { refreshLlmUi() } },
+                onDone = { _, _ -> handler.post { refreshLlmUi() } })
+            refreshLlmUi()
         }
 
         btnLlmLoad.setOnClickListener {
@@ -325,34 +329,25 @@ class MainActivity : Activity() {
             val sp = llmSpecs ?: return@setOnClickListener
             val loadedHere = LlamaEngine.loadedPath != null && java.io.File(LlamaEngine.loadedPath!!).name == preset.fileName
             if (loadedHere) {
-                Thread { LlamaEngine.unload() }.start()
-                llmStatusText.text = "Unloading ${preset.fileName}…"
-                handler.postDelayed({ refreshLlmUi() }, 1500)
+                Thread {
+                    LlamaEngine.unload()
+                    handler.post { refreshLlmUi() }
+                }.start()
                 return@setOnClickListener
             }
-            llmStatusText.text = "Loading ${preset.fileName}…"
             Thread {
-                val code = LlamaEngine.load(this@MainActivity, ModelStore.fileFor(this@MainActivity, preset).absolutePath, sp.recommendedThreads(), sp.recommendedCtx())
-                handler.post {
-                    llmStatusText.text = if (code == 0) "Loaded ${preset.fileName}" else "Load failed (code $code)"
-                    refreshLlmUi()
-                }
+                LlamaEngine.load(this@MainActivity, ModelStore.fileFor(this@MainActivity, preset).absolutePath, sp.recommendedThreads(), sp.recommendedCtx())
+                handler.post { refreshLlmUi() }
             }.start()
         }
 
         btnLlmDelete.setOnClickListener {
             val preset = selectedPreset() ?: return@setOnClickListener
             val loadedHere = LlamaEngine.loadedPath != null && java.io.File(LlamaEngine.loadedPath!!).name == preset.fileName
-            if (loadedHere) {
-                llmStatusText.text = "Unload the model before deleting it"
-                return@setOnClickListener
-            }
+            if (loadedHere) return@setOnClickListener
             Thread {
-                val ok = ModelStore.delete(this@MainActivity, preset)
-                handler.post {
-                    llmStatusText.text = if (ok) "Deleted ${preset.fileName}" else "Delete failed"
-                    refreshLlmUi()
-                }
+                ModelStore.delete(this@MainActivity, preset)
+                handler.post { refreshLlmUi() }
             }.start()
         }
         refreshLlmUi()
@@ -362,11 +357,15 @@ class MainActivity : Activity() {
         llmEvals.getOrNull(llmSpinner.selectedItemPosition)?.preset
 
     private fun refreshLlmUi() {
+        if (!::llmSpinner.isInitialized) return
         val eval = llmEvals.getOrNull(llmSpinner.selectedItemPosition)
         val preset = eval?.preset
         val sp = llmSpecs
+        val st = ModelStore.state
+        val dlNow = preset != null && ModelStore.downloaded(this, preset)
+        val partBytes = if (preset != null) ModelStore.partialBytes(this, preset) else 0L
         if (preset != null && sp != null && eval != null) {
-            val dl = ModelStore.downloaded(this, preset)
+            val dl = dlNow
             val sb = StringBuilder()
             sb.append(preset.fileName).append("\n")
             sb.append(eval.reason).append("\n")
@@ -377,22 +376,26 @@ class MainActivity : Activity() {
         val loadedPath = LlamaEngine.loadedPath
         val loadedName = if (loadedPath != null) java.io.File(loadedPath).name else null
         val isLoadedHere = preset != null && loadedName == preset.fileName
-        val dlNow = preset != null && ModelStore.downloaded(this, preset)
-        if (!LlamaEngine.available) {
-            llmStatusText.text = "Native engine unavailable in this build"
-        } else if (!llmDownloading) {
-            llmStatusText.text = when {
-                isLoadedHere -> "Loaded: ${preset!!.fileName}"
-                loadedName != null -> "Loaded: $loadedName"
-                dlNow -> "Downloaded — tap Load"
-                else -> "Not downloaded"
-            }
+        val busy = st.running
+        val busyThis = busy && preset != null && st.presetId == preset.id
+        llmProgress.visibility = if (busyThis) View.VISIBLE else View.GONE
+        if (busyThis) llmProgress.progress = st.percent
+        llmStatusText.text = when {
+            !LlamaEngine.available -> "Native engine unavailable in this build"
+            busyThis -> "Downloading ${preset!!.displayName}: ${st.percent}% (${fmtGb(st.downloadedBytes)} / ${fmtGb(st.totalBytes)} GB) — safe to switch apps"
+            busy -> "Downloading another model in the background…"
+            isLoadedHere -> "Loaded: ${preset!!.fileName}"
+            loadedName != null -> "Loaded: $loadedName"
+            dlNow -> "Downloaded — tap Load"
+            preset != null && st.error != null && st.presetId == preset.id -> "Download failed: ${st.error} — tap Download to resume"
+            preset != null && partBytes > 0 && preset.sizeBytes > 0 -> "Download interrupted at ${fmtGb(partBytes)} GB — tap Download to resume"
+            else -> "Not downloaded"
         }
-        btnLlmDownload.isEnabled = preset != null && !dlNow && !llmDownloading
-        btnLlmDownload.text = if (llmDownloading) "Downloading…" else "Download"
-        btnLlmLoad.isEnabled = dlNow && !llmDownloading
+        btnLlmDownload.isEnabled = preset != null && !dlNow && !busy
+        btnLlmDownload.text = if (busyThis) "Downloading…" else "Download"
+        btnLlmLoad.isEnabled = dlNow && !busy
         btnLlmLoad.text = if (isLoadedHere) "Unload" else "Load"
-        btnLlmDelete.isEnabled = dlNow && !isLoadedHere && !llmDownloading
+        btnLlmDelete.isEnabled = dlNow && !isLoadedHere && !busy
     }
 
     private fun startPetAnimation() {

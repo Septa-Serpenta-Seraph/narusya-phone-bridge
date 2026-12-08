@@ -242,6 +242,9 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:text="Download"
+            android:textSize="12sp"
+            android:maxLines="1"
+            android:ellipsize="end"
             android:textColor="#ffffff"
             android:backgroundTint="#0f3460" />
 
@@ -252,6 +255,9 @@
             android:layout_weight="1"
             android:layout_marginStart="8dp"
             android:text="Load"
+            android:textSize="12sp"
+            android:maxLines="1"
+            android:ellipsize="end"
             android:textColor="#ffffff"
             android:backgroundTint="#e94560" />
 
@@ -262,6 +268,9 @@
             android:layout_weight="1"
             android:layout_marginStart="8dp"
             android:text="Delete"
+            android:textSize="12sp"
+            android:maxLines="1"
+            android:ellipsize="end"
             android:textColor="#ffffff"
             android:backgroundTint="#533483" />
     </LinearLayout>

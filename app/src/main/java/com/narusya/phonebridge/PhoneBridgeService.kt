@@ -314,6 +314,15 @@ class BridgeServer(
         }
         json.put("downloaded", files)
         json.put("downloading", ModelStore.downloading)
+        val dlState = ModelStore.state
+        val dlObj = JSONObject()
+        dlObj.put("preset", dlState.presetId ?: JSONObject.NULL)
+        dlObj.put("running", dlState.running)
+        dlObj.put("percent", dlState.percent)
+        dlObj.put("downloaded_bytes", dlState.downloadedBytes)
+        dlObj.put("total_bytes", dlState.totalBytes)
+        dlObj.put("error", dlState.error ?: JSONObject.NULL)
+        json.put("download", dlObj)
         val recs = JSONArray()
         for (e in ModelCatalog.recommendations(specs)) {
             val o = JSONObject()
