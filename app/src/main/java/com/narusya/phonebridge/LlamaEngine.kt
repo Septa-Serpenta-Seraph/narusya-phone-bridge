@@ -34,31 +34,39 @@ object LlamaEngine {
     @Volatile var lastLoadError: String? = null
         private set
 
+    @Volatile private var appCtx: android.content.Context? = null
+
     private var initialized: Boolean = false
 
     /** 0 = ok. Loads backend variants from the app lib dir, then llama_backend_init. */
     fun init(ctx: Context): Int {
         if (!available) return -1
+        appCtx = ctx.applicationContext
         return lock.withLock {
             if (initialized) return@withLock 0
-            val r = nativeInit(ctx.applicationInfo.nativeLibraryDir)
+            val r = nativeInit(ctx.applicationInfo.nativeLibraryDir, logFile(ctx).absolutePath)
             if (r == 0) initialized = true
             r
         }
     }
+
+    private fun logFile(ctx: Context): java.io.File = java.io.File(ctx.filesDir, "llama_log.txt")
+
+    fun lastErrorCode(): Int = if (available && initialized) nativeLastErrorCode() else 0
 
     fun isLoaded(): Boolean = available && loadedPath != null && nativeIsLoaded()
 
     /** Loads [path]. Returns 0 on success, negative/nonzero native codes otherwise. */
     fun load(ctx: Context, path: String, nThreads: Int, nCtx: Int): Int {
         if (!available) return -1
+        appCtx = ctx.applicationContext
         loading = true
         lastLoadError = null
         stop()
         try {
             return lock.withLock {
                 if (!initialized) {
-                    val ir = nativeInit(ctx.applicationInfo.nativeLibraryDir)
+                    val ir = nativeInit(ctx.applicationInfo.nativeLibraryDir, logFile(ctx).absolutePath)
                     if (ir != 0) {
                         lastLoadError = "native init failed (code $ir)"
                         return@withLock ir
@@ -85,7 +93,14 @@ object LlamaEngine {
         }
     }
 
-    fun nativeLogTail(): String = if (available && initialized) nativeLastLog() else ""
+    fun nativeLogTail(): String {
+        if (available && initialized) return nativeLastLog()
+        val ctx = appCtx ?: return ""
+        return try {
+            val f = logFile(ctx)
+            if (f.exists() && f.length() > 0) f.readText().takeLast(4000) else ""
+        } catch (e: Exception) { "" }
+    }
 
     private fun summarizeLog(log: String): String {
         if (log.isBlank()) return "model load failed (no native log captured)"
@@ -195,7 +210,7 @@ object LlamaEngine {
         cb: TokenCallback
     ): Int
 
-    private external fun nativeInit(libDir: String): Int
+    private external fun nativeInit(libDir: String, logPath: String): Int
     private external fun nativeLoad(path: String, nThreads: Int, nCtx: Int): Int
     private external fun nativeUnload()
     private external fun nativeIsLoaded(): Boolean
@@ -203,6 +218,7 @@ object LlamaEngine {
     private external fun nativeStop()
     private external fun nativeLastCounts(): IntArray
     private external fun nativeLastLog(): String
+    private external fun nativeLastErrorCode(): Int
     private external fun nativeGenerate(
         roles: Array<String>,
         contents: Array<String>,

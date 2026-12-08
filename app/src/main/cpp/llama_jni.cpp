@@ -6,6 +6,7 @@
 #include <mutex>
 #include <deque>
 #include <functional>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -21,6 +22,8 @@
 static std::mutex g_log_mutex;
 static std::deque<std::string> g_logs;
 
+static std::string g_log_file;
+
 static void llama_jni_log(enum ggml_log_level level, const char * text, void * user_data) {
     (void) level;
     (void) user_data;
@@ -31,6 +34,10 @@ static void llama_jni_log(enum ggml_log_level level, const char * text, void * u
     std::lock_guard<std::mutex> lock(g_log_mutex);
     g_logs.push_back(line);
     while (g_logs.size() > 120) g_logs.pop_front();
+    if (!g_log_file.empty()) {
+        FILE * f = fopen(g_log_file.c_str(), "a");
+        if (f) { fprintf(f, "%s\n", line.c_str()); fclose(f); }
+    }
 }
 
 // Convert a Java string (UTF-16) to standard UTF-8, handling surrogate pairs.
@@ -82,12 +89,14 @@ static std::string g_loaded_path;
 static int g_ctx_size = 0;
 static int g_last_prompt_tokens = 0;
 static int g_last_completion_tokens = 0;
+static int g_last_error = 0;
 
 extern "C" JNIEXPORT jint JNICALL
-Java_com_narusya_phonebridge_LlamaEngine_nativeInit(JNIEnv * env, jobject thiz, jstring jlibDir) {
+Java_com_narusya_phonebridge_LlamaEngine_nativeInit(JNIEnv * env, jobject thiz, jstring jlibDir, jstring jlogPath) {
     (void) thiz;
     std::lock_guard<std::mutex> lock(g_mutex);
     if (g_initialized) return 0;
+    g_log_file = jstring_to_utf8(env, jlogPath);
     llama_log_set(llama_jni_log, nullptr);
     std::string dir = jstring_to_utf8(env, jlibDir);
     ggml_backend_load_all_from_path(dir.c_str());
@@ -139,7 +148,7 @@ Java_com_narusya_phonebridge_LlamaEngine_nativeLoad(JNIEnv * env, jobject thiz, 
     llama_context_params cparams = llama_context_default_params();
     cparams.n_ctx = (uint32_t) use_ctx;
     cparams.n_batch = 512;
-    cparams.n_ubatch = 512;
+    cparams.n_ubatch = 128;
     int th = nThreads > 0 ? nThreads : 4;
     cparams.n_threads = th;
     cparams.n_threads_batch = th;
@@ -254,6 +263,7 @@ static bool run_generate_locked(
         const std::function<void(const std::string &)> & onPiece,
         std::string & out) {
     (void) env;
+    g_last_error = 0;
     common_chat_templates_inputs inputs;
     inputs.messages = msgs;
     inputs.add_generation_prompt = true;
@@ -266,9 +276,10 @@ static bool run_generate_locked(
         prompt = params.prompt.str();
     } catch (...) {
         LOGE("chat template apply failed");
+        g_last_error = 1;
         return false;
     }
-    if (prompt.empty()) return false;
+    if (prompt.empty()) { g_last_error = 1; return false; }
 
     llama_memory_clear(llama_get_memory(g_ctx), false);
 
@@ -277,11 +288,11 @@ static bool run_generate_locked(
     int max_prompt = g_ctx_size - limit - 16;
     if (max_prompt < 256) max_prompt = 256;
     if ((int) tokens.size() > max_prompt) {
-        int drop = (int) tokens.size() - max_prompt;
-        LOGI("prompt truncated: dropped %d oldest tokens (%zu -> %d)", drop, tokens.size(), max_prompt);
-        tokens.erase(tokens.begin(), tokens.begin() + drop);
+        g_last_error = 2;
+        LOGE("prompt too long: %zu tokens > max %d for ctx %d", tokens.size(), max_prompt, g_ctx_size);
+        return false;
     }
-    if (tokens.empty()) return false;
+    if (tokens.empty()) { g_last_error = 1; return false; }
     g_last_prompt_tokens = (int) tokens.size();
 
     common_batch batch(g_ctx);
@@ -296,6 +307,7 @@ static bool run_generate_locked(
         }
         if (llama_process(g_ctx, LLAMA_PROCESS_TYPE_DECODE, batch.get()) != 0) {
             LOGE("prompt decode failed");
+            g_last_error = 3;
             return false;
         }
     }
@@ -308,7 +320,7 @@ static bool run_generate_locked(
     sp.min_keep = 1;
 
     struct common_sampler * smpl = common_sampler_init(g_model, sp);
-    if (!smpl) return false;
+    if (!smpl) { g_last_error = 4; return false; }
 
     const struct llama_vocab * vocab = llama_model_get_vocab(g_model);
     out.clear();
@@ -420,4 +432,10 @@ Java_com_narusya_phonebridge_LlamaEngine_nativeLastLog(JNIEnv * env, jobject thi
         }
     }
     return env->NewStringUTF(joined.c_str());
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_narusya_phonebridge_LlamaEngine_nativeLastErrorCode(JNIEnv * env, jobject thiz) {
+    (void) env; (void) thiz;
+    return g_last_error;
 }

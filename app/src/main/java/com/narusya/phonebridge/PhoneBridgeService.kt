@@ -481,8 +481,14 @@ class BridgeServer(
         }
         val text = LlamaEngine.generate(context, roles.toTypedArray(), contents.toTypedArray(), temp, topP, topK, maxTokens, seed)
         if (text == null) {
-            return newFixedLengthResponse(Response.Status.INTERNAL_ERROR, "application/json",
-                llmErrorJson("generation failed or was stopped", "server_error", "generation_failed").toString())
+            val errCode = LlamaEngine.lastErrorCode()
+            return if (errCode == 2) {
+                newFixedLengthResponse(Response.Status.BAD_REQUEST, "application/json",
+                    llmErrorJson("prompt too long for on-device context (ctx ${LlamaEngine.loadedCtx}); use a shorter prompt or a larger model context", "invalid_request_error", "prompt_too_long").toString())
+            } else {
+                newFixedLengthResponse(Response.Status.INTERNAL_ERROR, "application/json",
+                    llmErrorJson("generation failed or was stopped", "server_error", "generation_failed").toString())
+            }
         }
         val counts = LlamaEngine.lastCounts()
         val promptTokens = if (counts.size > 0) counts[0] else 0

@@ -154,7 +154,7 @@ object ModelStore {
                 conn.instanceFollowRedirects = true
                 conn.connectTimeout = 30000
                 conn.readTimeout = 120000
-                conn.setRequestProperty("User-Agent", "NarusyaPhoneBridge/1.29")
+                conn.setRequestProperty("User-Agent", "NarusyaPhoneBridge/1.30")
                 if (doneBytes > 0 && preset.sizeBytes > 0 && doneBytes < preset.sizeBytes) {
                     conn.setRequestProperty("Range", "bytes=$doneBytes-")
                 }
