@@ -24,6 +24,12 @@ object LlamaEngine {
     @Volatile var loadedCtx: Int = 0
         private set
 
+    @Volatile var loading: Boolean = false
+        private set
+
+    @Volatile var lastLoadError: String? = null
+        private set
+
     private var initialized: Boolean = false
 
     /** 0 = ok. Loads backend variants from the app lib dir, then llama_backend_init. */
@@ -42,24 +48,46 @@ object LlamaEngine {
     /** Loads [path]. Returns 0 on success, negative/nonzero native codes otherwise. */
     fun load(ctx: Context, path: String, nThreads: Int, nCtx: Int): Int {
         if (!available) return -1
-        return lock.withLock {
-            if (!initialized) {
-                val ir = nativeInit(ctx.applicationInfo.nativeLibraryDir)
-                if (ir != 0) return@withLock ir
-                initialized = true
+        loading = true
+        lastLoadError = null
+        try {
+            return lock.withLock {
+                if (!initialized) {
+                    val ir = nativeInit(ctx.applicationInfo.nativeLibraryDir)
+                    if (ir != 0) {
+                        lastLoadError = "native init failed (code $ir)"
+                        return@withLock ir
+                    }
+                    initialized = true
+                }
+                if (loadedPath != null) {
+                    nativeUnload()
+                    loadedPath = null
+                    loadedCtx = 0
+                }
+                val code = nativeLoad(path, nThreads, nCtx)
+                if (code == 0) {
+                    loadedPath = path
+                    loadedCtx = nCtx
+                    lastLoadError = null
+                } else {
+                    lastLoadError = summarizeLog(nativeLastLog())
+                }
+                code
             }
-            if (loadedPath != null) {
-                nativeUnload()
-                loadedPath = null
-                loadedCtx = 0
-            }
-            val code = nativeLoad(path, nThreads, nCtx)
-            if (code == 0) {
-                loadedPath = path
-                loadedCtx = nCtx
-            }
-            code
+        } finally {
+            loading = false
         }
+    }
+
+    fun nativeLogTail(): String = if (available && initialized) nativeLastLog() else ""
+
+    private fun summarizeLog(log: String): String {
+        if (log.isBlank()) return "model load failed (no native log captured)"
+        val lines = log.lineSequence().filter { it.isNotBlank() }.toList()
+        val errs = lines.filter { it.contains("error", ignoreCase = true) || it.contains("fail", ignoreCase = true) }
+        val pick = errs.lastOrNull() ?: lines.lastOrNull() ?: "model load failed"
+        return pick.trim().take(240)
     }
 
     fun unload() {
@@ -68,6 +96,7 @@ object LlamaEngine {
             if (initialized) nativeUnload()
             loadedPath = null
             loadedCtx = 0
+            lastLoadError = null
         }
     }
 
@@ -121,6 +150,7 @@ object LlamaEngine {
     private external fun nativeLoadedPath(): String
     private external fun nativeStop()
     private external fun nativeLastCounts(): IntArray
+    private external fun nativeLastLog(): String
     private external fun nativeGenerate(
         roles: Array<String>,
         contents: Array<String>,

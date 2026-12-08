@@ -294,6 +294,9 @@ class BridgeServer(
         val lp = LlamaEngine.loadedPath
         json.put("model", if (lp != null) java.io.File(lp).name else JSONObject.NULL)
         json.put("ctx", LlamaEngine.loadedCtx)
+        json.put("loading", LlamaEngine.loading)
+        json.put("last_load_error", LlamaEngine.lastLoadError ?: JSONObject.NULL)
+        json.put("native_log_tail", LlamaEngine.nativeLogTail().takeLast(4000))
         val dev = JSONObject()
         dev.put("model", specs.model)
         dev.put("soc", specs.soc)
@@ -352,7 +355,9 @@ class BridgeServer(
         }
         val specs = DeviceSpecs.capture(context, ModelStore.modelsDir(context))
         val threads = body.optInt("threads", specs.recommendedThreads())
-        val ctxSize = body.optInt("ctx", specs.recommendedCtx())
+        val presetForCtx = ModelCatalog.PRESETS.firstOrNull { it.fileName == safeName }
+        val defaultCtx = if (presetForCtx != null) specs.recommendedCtxFor(presetForCtx.paramsB) else specs.recommendedCtx()
+        val ctxSize = body.optInt("ctx", defaultCtx)
         val code = LlamaEngine.load(context, f.absolutePath, threads, ctxSize)
         val json = JSONObject()
         json.put("status", if (code == 0) "loaded" else "error")

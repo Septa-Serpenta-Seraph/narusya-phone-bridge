@@ -42,6 +42,11 @@ data class DeviceSpecs(
         else -> 2048
     }
 
+    fun recommendedCtxFor(paramsB: Double): Int {
+        val base = recommendedCtx()
+        return if (paramsB >= 8.0 && totalRamBytes < 24L * GIB) minOf(base, 4096) else base
+    }
+
     companion object {
         const val GIB: Long = 1L shl 30
 

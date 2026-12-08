@@ -336,7 +336,7 @@ class MainActivity : Activity() {
                 return@setOnClickListener
             }
             Thread {
-                LlamaEngine.load(this@MainActivity, ModelStore.fileFor(this@MainActivity, preset).absolutePath, sp.recommendedThreads(), sp.recommendedCtx())
+                LlamaEngine.load(this@MainActivity, ModelStore.fileFor(this@MainActivity, preset).absolutePath, sp.recommendedThreads(), sp.recommendedCtxFor(preset.paramsB))
                 handler.post { refreshLlmUi() }
             }.start()
         }
@@ -369,7 +369,7 @@ class MainActivity : Activity() {
             val sb = StringBuilder()
             sb.append(preset.fileName).append("\n")
             sb.append(eval.reason).append("\n")
-            sb.append("Est. RAM ${fmtGb(eval.estBytes)} GB · ctx ${minOf(sp.recommendedCtx(), preset.trainedCtx)} · ${sp.recommendedThreads()} threads")
+            sb.append("Est. RAM ${fmtGb(eval.estBytes)} GB · ctx ${minOf(sp.recommendedCtxFor(preset.paramsB), preset.trainedCtx)} · ${sp.recommendedThreads()} threads")
             if (dl) sb.append("\nDownloaded ✓")
             llmPresetInfo.text = sb.toString()
         }
@@ -382,10 +382,12 @@ class MainActivity : Activity() {
         if (busyThis) llmProgress.progress = st.percent
         llmStatusText.text = when {
             !LlamaEngine.available -> "Native engine unavailable in this build"
+            LlamaEngine.loading -> "Loading model… (first load can take ~30s)"
             busyThis -> "Downloading ${preset!!.displayName}: ${st.percent}% (${fmtGb(st.downloadedBytes)} / ${fmtGb(st.totalBytes)} GB) — safe to switch apps"
             busy -> "Downloading another model in the background…"
             isLoadedHere -> "Loaded: ${preset!!.fileName}"
             loadedName != null -> "Loaded: $loadedName"
+            dlNow && LlamaEngine.lastLoadError != null -> "Load failed — tap Load to retry. ${LlamaEngine.lastLoadError}"
             dlNow -> "Downloaded — tap Load"
             preset != null && st.error != null && st.presetId == preset.id -> "Download failed: ${st.error} — tap Download to resume"
             preset != null && partBytes > 0 && preset.sizeBytes > 0 -> "Download interrupted at ${fmtGb(partBytes)} GB — tap Download to resume"
@@ -393,8 +395,12 @@ class MainActivity : Activity() {
         }
         btnLlmDownload.isEnabled = preset != null && !dlNow && !busy
         btnLlmDownload.text = if (busyThis) "Downloading…" else "Download"
-        btnLlmLoad.isEnabled = dlNow && !busy
-        btnLlmLoad.text = if (isLoadedHere) "Unload" else "Load"
+        btnLlmLoad.isEnabled = dlNow && !busy && !LlamaEngine.loading
+        btnLlmLoad.text = when {
+            LlamaEngine.loading -> "Loading…"
+            isLoadedHere -> "Unload"
+            else -> "Load"
+        }
         btnLlmDelete.isEnabled = dlNow && !isLoadedHere && !busy
     }
 

@@ -27,9 +27,44 @@ object ModelStore {
 
     @Volatile private var cancelRequested: Boolean = false
 
+    @Volatile private var migrationStarted: Boolean = false
+
     fun modelsDir(ctx: Context): File {
-        val base = ctx.getExternalFilesDir(null) ?: ctx.filesDir
-        return File(base, "models").apply { mkdirs() }
+        val internal = File(ctx.filesDir, "models").apply { mkdirs() }
+        ensureMigration(ctx.applicationContext, internal)
+        return internal
+    }
+
+    private fun ensureMigration(appCtx: Context, internal: File) {
+        synchronized(this) {
+            if (migrationStarted) return
+            migrationStarted = true
+        }
+        Thread {
+            try {
+                val extBase = appCtx.getExternalFilesDir(null) ?: return@Thread
+                val extDir = File(extBase, "models")
+                if (!extDir.exists()) return@Thread
+                val files = extDir.listFiles() ?: return@Thread
+                for (f in files) {
+                    if (!f.isFile) continue
+                    if (!(f.name.endsWith(".gguf") || f.name.endsWith(".part"))) continue
+                    val dest = File(internal, f.name)
+                    if (dest.exists()) continue
+                    try {
+                        val moved = f.renameTo(dest)
+                        if (!moved) {
+                            f.inputStream().use { input -> dest.outputStream().use { out -> input.copyTo(out) } }
+                            f.delete()
+                        }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "migration failed for ${f.name}", e)
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "model migration failed", e)
+            }
+        }.start()
     }
 
     fun fileFor(ctx: Context, preset: ModelPreset): File = File(modelsDir(ctx), preset.fileName)
@@ -119,7 +154,7 @@ object ModelStore {
                 conn.instanceFollowRedirects = true
                 conn.connectTimeout = 30000
                 conn.readTimeout = 120000
-                conn.setRequestProperty("User-Agent", "NarusyaPhoneBridge/1.26")
+                conn.setRequestProperty("User-Agent", "NarusyaPhoneBridge/1.27")
                 if (doneBytes > 0 && preset.sizeBytes > 0 && doneBytes < preset.sizeBytes) {
                     conn.setRequestProperty("Range", "bytes=$doneBytes-")
                 }

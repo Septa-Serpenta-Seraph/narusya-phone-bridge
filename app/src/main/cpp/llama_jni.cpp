@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <mutex>
+#include <deque>
 #include <string>
 #include <vector>
 
@@ -16,10 +17,19 @@
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
+static std::mutex g_log_mutex;
+static std::deque<std::string> g_logs;
+
 static void llama_jni_log(enum ggml_log_level level, const char * text, void * user_data) {
     (void) level;
     (void) user_data;
     __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "%s", text);
+    if (!text) return;
+    std::string line(text);
+    while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
+    std::lock_guard<std::mutex> lock(g_log_mutex);
+    g_logs.push_back(line);
+    while (g_logs.size() > 120) g_logs.pop_front();
 }
 
 // Convert a Java string (UTF-16) to standard UTF-8, handling surrogate pairs.
@@ -80,6 +90,19 @@ Java_com_narusya_phonebridge_LlamaEngine_nativeInit(JNIEnv * env, jobject thiz, 
     llama_log_set(llama_jni_log, nullptr);
     std::string dir = jstring_to_utf8(env, jlibDir);
     ggml_backend_load_all_from_path(dir.c_str());
+    {
+        std::string names;
+        size_t nreg = ggml_backend_reg_count();
+        for (size_t i = 0; i < nreg; i++) {
+            auto * reg = ggml_backend_reg_get(i);
+            if (!names.empty()) names += ",";
+            names += ggml_backend_reg_name(reg);
+        }
+        LOGI("backends (%zu): %s", nreg, names.c_str());
+        std::lock_guard<std::mutex> lock(g_log_mutex);
+        g_logs.push_back("backends (" + std::to_string(nreg) + "): " + names);
+        while (g_logs.size() > 120) g_logs.pop_front();
+    }
     llama_backend_init();
     g_initialized = true;
     LOGI("llama_jni initialized (backends from %s)", dir.c_str());
@@ -97,6 +120,11 @@ Java_com_narusya_phonebridge_LlamaEngine_nativeLoad(JNIEnv * env, jobject thiz, 
     llama_model_params mparams = llama_model_default_params();
     mparams.n_gpu_layers = 0;
     g_model = llama_model_load_from_file(path.c_str(), mparams);
+    if (!g_model) {
+        LOGE("load attempt 1 (auto/mmap) failed, retrying with LLAMA_LOAD_MODE_NONE");
+        mparams.load_mode = LLAMA_LOAD_MODE_NONE;
+        g_model = llama_model_load_from_file(path.c_str(), mparams);
+    }
     if (!g_model) {
         LOGE("failed to load model: %s", path.c_str());
         return 1;
@@ -281,4 +309,18 @@ Java_com_narusya_phonebridge_LlamaEngine_nativeGenerate(
     g_last_completion_tokens = completed;
     LOGI("generated %d tokens (prompt %d)", completed, g_last_prompt_tokens);
     return env->NewStringUTF(out.c_str());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_narusya_phonebridge_LlamaEngine_nativeLastLog(JNIEnv * env, jobject thiz) {
+    (void) thiz;
+    std::string joined;
+    {
+        std::lock_guard<std::mutex> lock(g_log_mutex);
+        for (size_t i = 0; i < g_logs.size(); i++) {
+            if (i) joined += "\n";
+            joined += g_logs[i];
+        }
+    }
+    return env->NewStringUTF(joined.c_str());
 }
