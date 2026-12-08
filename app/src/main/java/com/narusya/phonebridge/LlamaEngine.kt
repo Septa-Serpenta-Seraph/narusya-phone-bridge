@@ -6,6 +6,10 @@ import android.util.Log
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
+fun interface TokenCallback {
+    fun onToken(piece: String)
+}
+
 object LlamaEngine {
     private const val TAG = "LlamaEngine"
 
@@ -50,6 +54,7 @@ object LlamaEngine {
         if (!available) return -1
         loading = true
         lastLoadError = null
+        stop()
         try {
             return lock.withLock {
                 if (!initialized) {
@@ -95,6 +100,7 @@ object LlamaEngine {
 
     fun unload() {
         if (!available) return
+        stop()
         lock.withLock {
             if (initialized) nativeUnload()
             loadedPath = null
@@ -145,6 +151,49 @@ object LlamaEngine {
             } catch (e: Exception) { }
         }
     }
+
+    fun generateStream(
+        ctx: Context,
+        roles: Array<String>,
+        contents: Array<String>,
+        temp: Float,
+        topP: Float,
+        topK: Int,
+        maxTokens: Int,
+        seed: Int,
+        sink: (String) -> Unit
+    ): Int {
+        if (!available || loadedPath == null) return -1
+        val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
+        val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "narusya:llm_generate")
+        wl.setReferenceCounted(false)
+        try {
+            wl.acquire(10 * 60 * 1000L)
+        } catch (e: Exception) {
+            Log.w(TAG, "wakelock acquire failed", e)
+        }
+        try {
+            return lock.withLock {
+                if (loadedPath == null) -1
+                else nativeGenerateStream(roles, contents, temp, topP, topK, maxTokens, seed, TokenCallback { piece -> sink(piece) })
+            }
+        } finally {
+            try {
+                if (wl.isHeld) wl.release()
+            } catch (e: Exception) { }
+        }
+    }
+
+    private external fun nativeGenerateStream(
+        roles: Array<String>,
+        contents: Array<String>,
+        temp: Float,
+        topP: Float,
+        topK: Int,
+        maxTokens: Int,
+        seed: Int,
+        cb: TokenCallback
+    ): Int
 
     private external fun nativeInit(libDir: String): Int
     private external fun nativeLoad(path: String, nThreads: Int, nCtx: Int): Int

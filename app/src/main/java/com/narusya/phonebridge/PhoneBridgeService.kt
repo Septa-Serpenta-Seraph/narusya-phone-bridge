@@ -434,6 +434,51 @@ class BridgeServer(
         val maxTokens = body.optInt("max_tokens", 512).coerceIn(1, 2048)
         val seed = body.optInt("seed", -1)
         val stream = body.optBoolean("stream", false)
+        val created = (System.currentTimeMillis() / 1000).toInt()
+        if (stream) {
+            val pipedIn = java.io.PipedInputStream(65536)
+            val pipedOut = java.io.PipedOutputStream(pipedIn)
+            val writer = Thread {
+                try {
+                    fun writeChunk(delta: JSONObject, finish: String?) {
+                        val choice = JSONObject()
+                        choice.put("index", 0)
+                        choice.put("delta", delta)
+                        choice.put("finish_reason", finish ?: JSONObject.NULL)
+                        val o = JSONObject()
+                        o.put("id", "chatcmpl-bridge")
+                        o.put("object", "chat.completion.chunk")
+                        o.put("created", created)
+                        o.put("model", loadedName)
+                        o.put("choices", JSONArray().put(choice))
+                        pipedOut.write(("data: " + o.toString() + "\n\n").toByteArray(Charsets.UTF_8))
+                        pipedOut.flush()
+                    }
+                    writeChunk(JSONObject().put("role", "assistant").put("content", ""), null)
+                    val code = LlamaEngine.generateStream(context, roles.toTypedArray(), contents.toTypedArray(), temp, topP, topK, maxTokens, seed) { piece ->
+                        try {
+                            writeChunk(JSONObject().put("content", piece), null)
+                        } catch (e: Exception) {
+                            LlamaEngine.stop()
+                            throw e
+                        }
+                    }
+                    val counts = LlamaEngine.lastCounts()
+                    val ct = if (counts.size > 1) counts[1] else 0
+                    val finishReason = if (code == 0 && ct >= maxTokens) "length" else "stop"
+                    writeChunk(JSONObject(), finishReason)
+                    pipedOut.write("data: [DONE]\n\n".toByteArray(Charsets.UTF_8))
+                    pipedOut.flush()
+                } catch (e: Exception) {
+                    try { LlamaEngine.stop() } catch (ex: Exception) { }
+                } finally {
+                    try { pipedOut.close() } catch (e: Exception) { }
+                }
+            }
+            writer.isDaemon = true
+            writer.start()
+            return newChunkedResponse(Response.Status.OK, "text/event-stream", pipedIn)
+        }
         val text = LlamaEngine.generate(context, roles.toTypedArray(), contents.toTypedArray(), temp, topP, topK, maxTokens, seed)
         if (text == null) {
             return newFixedLengthResponse(Response.Status.INTERNAL_ERROR, "application/json",
@@ -443,27 +488,6 @@ class BridgeServer(
         val promptTokens = if (counts.size > 0) counts[0] else 0
         val completionTokens = if (counts.size > 1) counts[1] else 0
         val finishReason = if (completionTokens >= maxTokens) "length" else "stop"
-        val created = (System.currentTimeMillis() / 1000).toInt()
-        if (stream) {
-            fun chunk(delta: JSONObject, finish: String?): String {
-                val choice = JSONObject()
-                choice.put("index", 0)
-                choice.put("delta", delta)
-                choice.put("finish_reason", finish ?: JSONObject.NULL)
-                val o = JSONObject()
-                o.put("id", "chatcmpl-bridge")
-                o.put("object", "chat.completion.chunk")
-                o.put("created", created)
-                o.put("model", loadedName)
-                o.put("choices", JSONArray().put(choice))
-                return "data: " + o.toString() + "\n\n"
-            }
-            val sb = StringBuilder()
-            sb.append(chunk(JSONObject().put("content", text), null))
-            sb.append(chunk(JSONObject(), finishReason))
-            sb.append("data: [DONE]\n\n")
-            return newFixedLengthResponse(Response.Status.OK, "text/event-stream", sb.toString())
-        }
         val choice = JSONObject()
         choice.put("index", 0)
         choice.put("message", JSONObject().put("role", "assistant").put("content", text))

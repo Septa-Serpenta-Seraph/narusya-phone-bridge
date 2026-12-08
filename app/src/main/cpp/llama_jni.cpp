@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <mutex>
 #include <deque>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -204,22 +205,11 @@ Java_com_narusya_phonebridge_LlamaEngine_nativeLastCounts(JNIEnv * env, jobject 
     return arr;
 }
 
-extern "C" JNIEXPORT jstring JNICALL
-Java_com_narusya_phonebridge_LlamaEngine_nativeGenerate(
-        JNIEnv * env, jobject thiz,
-        jobjectArray jroles, jobjectArray jcontents,
-        jfloat temp, jfloat topP, jint topK, jint maxTokens, jint seed) {
-    (void) thiz;
-    std::lock_guard<std::mutex> lock(g_mutex);
-    if (!g_model || !g_ctx || !g_templates) {
-        LOGE("generate called with no model loaded");
-        return nullptr;
-    }
-    if (!jroles || !jcontents) return nullptr;
+static bool build_msgs(JNIEnv * env, jobjectArray jroles, jobjectArray jcontents, std::vector<common_chat_msg> & msgs) {
+    if (!jroles || !jcontents) return false;
     jsize n = env->GetArrayLength(jroles);
-    if (n <= 0 || env->GetArrayLength(jcontents) != n) return nullptr;
-
-    std::vector<common_chat_msg> msgs;
+    if (n <= 0 || env->GetArrayLength(jcontents) != n) return false;
+    msgs.clear();
     msgs.reserve((size_t) n);
     for (jint i = 0; i < n; i++) {
         auto role_obj = env->GetObjectArrayElement(jroles, i);
@@ -231,7 +221,39 @@ Java_com_narusya_phonebridge_LlamaEngine_nativeGenerate(
         if (content_obj) env->DeleteLocalRef(content_obj);
         msgs.push_back(std::move(m));
     }
+    return true;
+}
 
+static size_t utf8_valid_prefix(const std::string & s) {
+    size_t i = 0;
+    size_t last = 0;
+    while (i < s.size()) {
+        unsigned char c = (unsigned char) s[i];
+        size_t need = 0;
+        if (c < 0x80) need = 1;
+        else if ((c >> 5) == 0x6) need = 2;
+        else if ((c >> 4) == 0xE) need = 3;
+        else if ((c >> 3) == 0x1E) need = 4;
+        else break;
+        if (i + need > s.size()) break;
+        bool ok = true;
+        for (size_t j = 1; j < need; j++) {
+            if (((unsigned char) s[i + j] & 0xC0) != 0x80) { ok = false; break; }
+        }
+        if (!ok) break;
+        i += need;
+        last = i;
+    }
+    return last;
+}
+
+static bool run_generate_locked(
+        JNIEnv * env,
+        const std::vector<common_chat_msg> & msgs,
+        float temp, float topP, int topK, int maxTokens, int seed,
+        const std::function<void(const std::string &)> & onPiece,
+        std::string & out) {
+    (void) env;
     common_chat_templates_inputs inputs;
     inputs.messages = msgs;
     inputs.add_generation_prompt = true;
@@ -244,9 +266,9 @@ Java_com_narusya_phonebridge_LlamaEngine_nativeGenerate(
         prompt = params.prompt.str();
     } catch (...) {
         LOGE("chat template apply failed");
-        return nullptr;
+        return false;
     }
-    if (prompt.empty()) return nullptr;
+    if (prompt.empty()) return false;
 
     llama_memory_clear(llama_get_memory(g_ctx), false);
 
@@ -259,7 +281,7 @@ Java_com_narusya_phonebridge_LlamaEngine_nativeGenerate(
         LOGI("prompt truncated: dropped %d oldest tokens (%zu -> %d)", drop, tokens.size(), max_prompt);
         tokens.erase(tokens.begin(), tokens.begin() + drop);
     }
-    if (tokens.empty()) return nullptr;
+    if (tokens.empty()) return false;
     g_last_prompt_tokens = (int) tokens.size();
 
     common_batch batch(g_ctx);
@@ -274,7 +296,7 @@ Java_com_narusya_phonebridge_LlamaEngine_nativeGenerate(
         }
         if (llama_process(g_ctx, LLAMA_PROCESS_TYPE_DECODE, batch.get()) != 0) {
             LOGE("prompt decode failed");
-            return nullptr;
+            return false;
         }
     }
 
@@ -286,10 +308,10 @@ Java_com_narusya_phonebridge_LlamaEngine_nativeGenerate(
     sp.min_keep = 1;
 
     struct common_sampler * smpl = common_sampler_init(g_model, sp);
-    if (!smpl) return nullptr;
+    if (!smpl) return false;
 
     const struct llama_vocab * vocab = llama_model_get_vocab(g_model);
-    std::string out;
+    out.clear();
     int completed = 0;
     g_stop = false;
 
@@ -298,8 +320,10 @@ Java_com_narusya_phonebridge_LlamaEngine_nativeGenerate(
         llama_token id = common_sampler_sample(smpl, g_ctx, -1, false);
         common_sampler_accept(smpl, id, true);
         if (llama_vocab_is_eog(vocab, id)) break;
-        out += common_token_to_piece(g_ctx, id);
+        std::string piece = common_token_to_piece(g_ctx, id);
+        out += piece;
         completed++;
+        if (onPiece) onPiece(piece);
         batch.clear();
         batch.add(id, pos++, 0, true);
         if (llama_process(g_ctx, LLAMA_PROCESS_TYPE_DECODE, batch.get()) != 0) break;
@@ -308,7 +332,80 @@ Java_com_narusya_phonebridge_LlamaEngine_nativeGenerate(
     common_sampler_free(smpl);
     g_last_completion_tokens = completed;
     LOGI("generated %d tokens (prompt %d)", completed, g_last_prompt_tokens);
+    return true;
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_narusya_phonebridge_LlamaEngine_nativeGenerate(
+        JNIEnv * env, jobject thiz,
+        jobjectArray jroles, jobjectArray jcontents,
+        jfloat temp, jfloat topP, jint topK, jint maxTokens, jint seed) {
+    (void) thiz;
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (!g_model || !g_ctx || !g_templates) {
+        LOGE("generate called with no model loaded");
+        return nullptr;
+    }
+    std::vector<common_chat_msg> msgs;
+    if (!build_msgs(env, jroles, jcontents, msgs)) return nullptr;
+    std::string out;
+    std::function<void(const std::string &)> noPiece;
+    if (!run_generate_locked(env, msgs, temp, topP, topK, maxTokens, seed, noPiece, out)) return nullptr;
     return env->NewStringUTF(out.c_str());
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_narusya_phonebridge_LlamaEngine_nativeGenerateStream(
+        JNIEnv * env, jobject thiz,
+        jobjectArray jroles, jobjectArray jcontents,
+        jfloat temp, jfloat topP, jint topK, jint maxTokens, jint seed,
+        jobject cb) {
+    (void) thiz;
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (!g_model || !g_ctx || !g_templates || !cb) return -1;
+    std::vector<common_chat_msg> msgs;
+    if (!build_msgs(env, jroles, jcontents, msgs)) return -1;
+
+    jclass cbCls = env->GetObjectClass(cb);
+    if (!cbCls) return -1;
+    jmethodID mid = env->GetMethodID(cbCls, "onToken", "(Ljava/lang/String;)V");
+    if (!mid) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        env->DeleteLocalRef(cbCls);
+        return -1;
+    }
+
+    std::string pending;
+    auto emitPiece = [&](const std::string & piece) {
+        pending += piece;
+        size_t valid = utf8_valid_prefix(pending);
+        if (valid == 0) return;
+        std::string chunk = pending.substr(0, valid);
+        pending.erase(0, valid);
+        jstring js = env->NewStringUTF(chunk.c_str());
+        if (js) {
+            env->CallVoidMethod(cb, mid, js);
+            env->DeleteLocalRef(js);
+        }
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            g_stop = true;
+        }
+    };
+
+    std::string full;
+    bool ok = run_generate_locked(env, msgs, temp, topP, topK, maxTokens, seed, emitPiece, full);
+
+    if (!pending.empty()) {
+        jstring js = env->NewStringUTF(pending.c_str());
+        if (js) {
+            env->CallVoidMethod(cb, mid, js);
+            env->DeleteLocalRef(js);
+        }
+        if (env->ExceptionCheck()) env->ExceptionClear();
+    }
+    env->DeleteLocalRef(cbCls);
+    return ok ? 0 : -1;
 }
 
 extern "C" JNIEXPORT jstring JNICALL

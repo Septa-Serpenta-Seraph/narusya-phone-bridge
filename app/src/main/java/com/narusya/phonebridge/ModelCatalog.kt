@@ -44,7 +44,7 @@ data class DeviceSpecs(
 
     fun recommendedCtxFor(paramsB: Double): Int {
         val base = recommendedCtx()
-        return if (paramsB >= 8.0 && totalRamBytes < 24L * GIB) minOf(base, 4096) else base
+        return if (paramsB >= 8.0 && totalRamBytes < 12L * GIB) minOf(base, 4096) else base
     }
 
     companion object {
