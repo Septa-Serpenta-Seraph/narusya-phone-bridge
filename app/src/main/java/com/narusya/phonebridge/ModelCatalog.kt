@@ -50,7 +50,7 @@ data class DeviceSpecs(
             val mi = ActivityManager.MemoryInfo()
             am.getMemoryInfo(mi)
             val free = try {
-                StatFs(storageDir.absolutePath).getUsableSpace()
+                storageDir.usableSpace
             } catch (e: Exception) {
                 0L
             }
