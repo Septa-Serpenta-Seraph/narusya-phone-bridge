@@ -422,7 +422,7 @@ class BridgeServer(
         val stream = body.optBoolean("stream", false)
         val text = LlamaEngine.generate(context, roles.toTypedArray(), contents.toTypedArray(), temp, topP, topK, maxTokens, seed)
         if (text == null) {
-            return newFixedLengthResponse(Response.Status.INTERNAL_SERVER_ERROR, "application/json",
+            return newFixedLengthResponse(Response.Status.INTERNAL_ERROR, "application/json",
                 llmErrorJson("generation failed or was stopped", "server_error", "generation_failed").toString())
         }
         val counts = LlamaEngine.lastCounts()
