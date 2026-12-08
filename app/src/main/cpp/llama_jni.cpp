@@ -100,7 +100,7 @@ Java_com_narusya_phonebridge_LlamaEngine_nativeInit(JNIEnv * env, jobject thiz, 
         }
         LOGI("backends (%zu): %s", nreg, names.c_str());
         std::lock_guard<std::mutex> lock(g_log_mutex);
-        g_logs.push_back("backends (" + std::to_string(nreg) + "): " + names);
+        g_logs.push_back("backends (" + std::to_string(nreg) + ") from " + dir + ": " + names);
         while (g_logs.size() > 120) g_logs.pop_front();
     }
     llama_backend_init();

@@ -85,8 +85,11 @@ object LlamaEngine {
     private fun summarizeLog(log: String): String {
         if (log.isBlank()) return "model load failed (no native log captured)"
         val lines = log.lineSequence().filter { it.isNotBlank() }.toList()
-        val errs = lines.filter { it.contains("error", ignoreCase = true) || it.contains("fail", ignoreCase = true) }
-        val pick = errs.lastOrNull() ?: lines.lastOrNull() ?: "model load failed"
+        val critical = lines.lastOrNull { it.contains("no backends are loaded") }
+            ?: lines.lastOrNull { it.contains("failed to load", ignoreCase = true) }
+            ?: lines.lastOrNull { it.contains("dlopen", ignoreCase = true) }
+            ?: lines.lastOrNull { it.contains("error", ignoreCase = true) || it.contains("fail", ignoreCase = true) }
+        val pick = critical ?: lines.lastOrNull() ?: "model load failed"
         return pick.trim().take(240)
     }
 
