@@ -1,10 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:background="#1a1a2e"
-    android:padding="16dp">
+    android:background="#1a1a2e">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="16dp">
 
     <!-- Header -->
     <TextView
@@ -171,6 +175,105 @@
             android:backgroundTint="#0f3460" />
     </GridLayout>
 
+    <!-- Local Model -->
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Local Model (on-device)"
+        android:textColor="#ffffff"
+        android:textSize="16sp"
+        android:textStyle="bold"
+        android:layout_marginTop="16dp"
+        android:layout_marginBottom="4dp" />
+
+    <TextView
+        android:id="@+id/llmDeviceText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textColor="#a8a8a8"
+        android:textSize="12sp" />
+
+    <Spinner
+        android:id="@+id/llmSpinner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:background="#16213e"
+        android:popupBackground="#16213e" />
+
+    <TextView
+        android:id="@+id/llmPresetInfo"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textColor="#a8a8a8"
+        android:textSize="12sp"
+        android:padding="8dp"
+        android:background="#16213e"
+        android:layout_marginTop="8dp"
+        android:maxLines="4"
+        android:ellipsize="end" />
+
+    <ProgressBar
+        android:id="@+id/llmProgress"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/llmStatusText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Not downloaded"
+        android:textColor="#ffffff"
+        android:textSize="12sp"
+        android:layout_marginTop="8dp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:layout_marginTop="8dp">
+
+        <Button
+            android:id="@+id/btnLlmDownload"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Download"
+            android:textColor="#ffffff"
+            android:backgroundTint="#0f3460" />
+
+        <Button
+            android:id="@+id/btnLlmLoad"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="8dp"
+            android:text="Load"
+            android:textColor="#ffffff"
+            android:backgroundTint="#e94560" />
+
+        <Button
+            android:id="@+id/btnLlmDelete"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="8dp"
+            android:text="Delete"
+            android:textColor="#ffffff"
+            android:backgroundTint="#533483" />
+    </LinearLayout>
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Downloads from Hugging Face — Wi-Fi recommended. A loaded model can serve Hermes at /v1/chat/completions."
+        android:textColor="#a8a8a8"
+        android:textSize="10sp"
+        android:layout_marginTop="6dp" />
+
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -181,3 +284,4 @@
         android:layout_marginTop="12dp" />
 
 </LinearLayout>
+</ScrollView>

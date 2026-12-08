@@ -1,0 +1,133 @@
+package com.narusya.phonebridge
+
+import android.content.Context
+import android.os.PowerManager
+import android.util.Log
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
+
+object LlamaEngine {
+    private const val TAG = "LlamaEngine"
+
+    val available: Boolean = try {
+        System.loadLibrary("llama_jni")
+        true
+    } catch (e: Throwable) {
+        Log.e(TAG, "libllama_jni unavailable in this build", e)
+        false
+    }
+
+    private val lock = ReentrantLock()
+
+    @Volatile var loadedPath: String? = null
+        private set
+    @Volatile var loadedCtx: Int = 0
+        private set
+
+    private var initialized: Boolean = false
+
+    /** 0 = ok. Loads backend variants from the app lib dir, then llama_backend_init. */
+    fun init(ctx: Context): Int {
+        if (!available) return -1
+        return lock.withLock {
+            if (initialized) return@withLock 0
+            val r = nativeInit(ctx.applicationInfo.nativeLibraryDir)
+            if (r == 0) initialized = true
+            r
+        }
+    }
+
+    fun isLoaded(): Boolean = available && loadedPath != null && nativeIsLoaded()
+
+    /** Loads [path]. Returns 0 on success, negative/nonzero native codes otherwise. */
+    fun load(ctx: Context, path: String, nThreads: Int, nCtx: Int): Int {
+        if (!available) return -1
+        return lock.withLock {
+            if (!initialized) {
+                val ir = nativeInit(ctx.applicationInfo.nativeLibraryDir)
+                if (ir != 0) return@withLock ir
+                initialized = true
+            }
+            if (loadedPath != null) {
+                nativeUnload()
+                loadedPath = null
+                loadedCtx = 0
+            }
+            val code = nativeLoad(path, nThreads, nCtx)
+            if (code == 0) {
+                loadedPath = path
+                loadedCtx = nCtx
+            }
+            code
+        }
+    }
+
+    fun unload() {
+        if (!available) return
+        lock.withLock {
+            if (initialized) nativeUnload()
+            loadedPath = null
+            loadedCtx = 0
+        }
+    }
+
+    fun stop() {
+        if (available) nativeStop()
+    }
+
+    fun lastCounts(): IntArray =
+        if (available && initialized) nativeLastCounts() else intArrayOf(0, 0)
+
+    /**
+     * Runs one stateless chat completion. Returns assistant text, or null on
+     * failure / when nothing is loaded. Holds a timed partial wakelock so a
+     * long generation is not dozed mid-flight.
+     */
+    fun generate(
+        ctx: Context,
+        roles: Array<String>,
+        contents: Array<String>,
+        temp: Float,
+        topP: Float,
+        topK: Int,
+        maxTokens: Int,
+        seed: Int
+    ): String? {
+        if (!available || loadedPath == null) return null
+        val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
+        val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "narusya:llm_generate")
+        wl.setReferenceCounted(false)
+        try {
+            wl.acquire(10 * 60 * 1000L)
+        } catch (e: Exception) {
+            Log.w(TAG, "wakelock acquire failed", e)
+        }
+        try {
+            return lock.withLock {
+                if (loadedPath == null) null
+                else nativeGenerate(roles, contents, temp, topP, topK, maxTokens, seed)
+            }
+        } finally {
+            try {
+                if (wl.isHeld) wl.release()
+            } catch (e: Exception) { }
+        }
+    }
+
+    private external fun nativeInit(libDir: String): Int
+    private external fun nativeLoad(path: String, nThreads: Int, nCtx: Int): Int
+    private external fun nativeUnload()
+    private external fun nativeIsLoaded(): Boolean
+    private external fun nativeLoadedPath(): String
+    private external fun nativeStop()
+    private external fun nativeLastCounts(): IntArray
+    private external fun nativeGenerate(
+        roles: Array<String>,
+        contents: Array<String>,
+        temp: Float,
+        topP: Float,
+        topK: Int,
+        maxTokens: Int,
+        seed: Int
+    ): String?
+}

@@ -38,6 +38,12 @@ The agent polls the phone's local server on port 8765. Everything stays inside y
 | `/texts` | GET | Read SMS messages |
 | `/contacts` | GET | Look up phone numbers by contact name (`?q=name` substring filter, `?limit=`); requires the contacts permission |
 | `/siminfo` | GET | List SIM subscriptions (sub_id + carrier) and the default SMS subscription |
+| `/llm/status` | GET | On-device model status + device specs + fit recommendations |
+| `/llm/load` | POST | Load a downloaded GGUF (`{"file": "..."}`) |
+| `/llm/unload` | POST | Unload the local model |
+| `/llm/download` | POST | Start downloading a catalog preset (`{"preset": "..."}`) |
+| `/v1/models` | GET | OpenAI-compatible model list (downloaded GGUFs) |
+| `/v1/chat/completions` | POST | OpenAI-compatible chat completions served by the loaded local model |
 | `/files` | GET | Browse/read files |
 | `/apps` | GET | List installed apps |
 | `/notify` | POST | Push notification to phone |
@@ -118,6 +124,33 @@ Tap the **Settings** button to:
 - Reset pet state
 
 Settings persist across app restarts via SharedPreferences.
+
+## Local model (on-device inference)
+
+The bridge can run a GGUF model **on the phone itself** (llama.cpp, arm64) and serve
+it over the same local HTTP API, so a Hermes instance can use the phone as a local
+OpenAI-compatible backend.
+
+In the app, open the **Local Model** section:
+
+1. The picker is **spec-aware**: it reads this device's RAM, cores, SoC and free
+   storage, then ranks catalog models (Qwen3 family, several quantizations) as
+   *Best fit / Light & fast / Expert-tight / Too large here* with an estimated
+   memory footprint for each.
+2. **Download** (Wi-Fi recommended), then **Load**. Unload/delete from the same row.
+
+Serving endpoints (same bridge token auth; `Authorization: Bearer <token>` works too):
+
+| Endpoint | Description |
+|---|---|
+| `GET /v1/models` | Downloaded models as OpenAI `data[].id` |
+| `POST /v1/chat/completions` | Chat completions from the loaded model (`stream: true` returns one complete SSE-wrapped response in v1) |
+| `GET /llm/status` | Engine + device specs + recommendations |
+
+Point a Hermes custom provider at `http://<phone-ip>:8765/v1` with
+`api_key = <your bridge token>` and `model = <downloaded .gguf filename>` to run
+inference on the phone. Note: generation is CPU-only and battery/thermal bounded —
+great for bursts and offline work, not an always-on heavy backend.
 
 ## Contributing
 

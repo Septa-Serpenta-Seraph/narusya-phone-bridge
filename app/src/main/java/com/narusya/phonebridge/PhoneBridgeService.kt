@@ -220,7 +220,7 @@ class BridgeServer(
         val params = session.parameters
 
         // Auth check
-        val token = session.headers["x-auth-token"] ?: params["token"]?.firstOrNull()
+        val token = session.headers["x-auth-token"] ?: params["token"]?.firstOrNull() ?: session.headers["authorization"]?.let { if (it.startsWith("Bearer ")) it.substring(7).trim() else null }
         if (token != effectiveBridgeToken(context)) {
             return newFixedLengthResponse(Response.Status.UNAUTHORIZED, "application/json",
                 """{"error":"unauthorized"}""")
@@ -232,6 +232,12 @@ class BridgeServer(
             "/texts" -> handleTexts(params)
             "/contacts" -> handleContacts(params)
             "/siminfo" -> handleSimInfo()
+            "/v1/models" -> handleLlmModels()
+            "/v1/chat/completions" -> handleChatCompletions(session)
+            "/llm/status" -> handleLlmStatus()
+            "/llm/load" -> handleLlmLoad(session)
+            "/llm/unload" -> handleLlmUnload()
+            "/llm/download" -> handleLlmDownload(session)
             "/files" -> handleFiles(params)
             "/apps" -> handleApps()
             "/screenshot" -> handleScreenshot()
@@ -254,6 +260,212 @@ class BridgeServer(
             else -> newFixedLengthResponse(Response.Status.NOT_FOUND, "application/json",
                 """{"error":"not found","uri":"$uri"}""")
         }
+    }
+
+    private fun llmErrorJson(message: String, type: String = "server_error", code: String? = null): JSONObject {
+        val err = JSONObject()
+        err.put("message", message)
+        err.put("type", type)
+        if (code != null) err.put("code", code)
+        return JSONObject().put("error", err)
+    }
+
+    private fun handleLlmModels(): Response {
+        val data = JSONArray()
+        for (f in ModelStore.downloadedFiles(context)) {
+            val o = JSONObject()
+            o.put("id", f.name)
+            o.put("object", "model")
+            o.put("created", 0)
+            o.put("owned_by", "narusya-bridge")
+            data.put(o)
+        }
+        val json = JSONObject()
+        json.put("object", "list")
+        json.put("data", data)
+        return jsonResponse(json)
+    }
+
+    private fun handleLlmStatus(): Response {
+        val specs = DeviceSpecs.capture(context, ModelStore.modelsDir(context))
+        val json = JSONObject()
+        json.put("available", LlamaEngine.available)
+        json.put("loaded", LlamaEngine.isLoaded())
+        val lp = LlamaEngine.loadedPath
+        json.put("model", if (lp != null) java.io.File(lp).name else JSONObject.NULL)
+        json.put("ctx", LlamaEngine.loadedCtx)
+        val dev = JSONObject()
+        dev.put("model", specs.model)
+        dev.put("soc", specs.soc)
+        dev.put("abi", specs.abi)
+        dev.put("total_ram_gb", ModelCatalog.gb(specs.totalRamBytes))
+        dev.put("avail_ram_gb", ModelCatalog.gb(specs.availRamBytes))
+        dev.put("cores", specs.cores)
+        dev.put("free_storage_gb", ModelCatalog.gb(specs.freeStorageBytes))
+        dev.put("recommended_threads", specs.recommendedThreads())
+        dev.put("recommended_ctx", specs.recommendedCtx())
+        json.put("device", dev)
+        val files = JSONArray()
+        for (f in ModelStore.downloadedFiles(context)) {
+            val o = JSONObject()
+            o.put("name", f.name)
+            o.put("size_bytes", f.length())
+            files.put(o)
+        }
+        json.put("downloaded", files)
+        json.put("downloading", ModelStore.downloading)
+        val recs = JSONArray()
+        for (e in ModelCatalog.recommendations(specs)) {
+            val o = JSONObject()
+            o.put("id", e.preset.id)
+            o.put("tier", e.tier.name)
+            o.put("size_gb", ModelCatalog.gb(e.preset.sizeBytes))
+            recs.put(o)
+        }
+        json.put("recommendations", recs)
+        return jsonResponse(json)
+    }
+
+    private fun handleLlmLoad(session: IHTTPSession): Response {
+        if (!LlamaEngine.available) {
+            return jsonResponse(llmErrorJson("native engine unavailable in this build", "server_error", "engine_unavailable"))
+        }
+        val files = HashMap<String, String>()
+        try { session.parseBody(files) } catch (e: Exception) { }
+        val body = try { JSONObject(files["postData"] ?: "{}") } catch (e: Exception) { JSONObject() }
+        val safeName = java.io.File(body.optString("file", "")).name
+        if (safeName.isEmpty() || !safeName.endsWith(".gguf")) {
+            return jsonResponse(llmErrorJson("file must be a .gguf model in the models dir", "invalid_request_error", "bad_file"))
+        }
+        val f = java.io.File(ModelStore.modelsDir(context), safeName)
+        if (!f.exists()) {
+            return jsonResponse(llmErrorJson("model file not downloaded: $safeName", "invalid_request_error", "not_downloaded"))
+        }
+        val specs = DeviceSpecs.capture(context, ModelStore.modelsDir(context))
+        val threads = body.optInt("threads", specs.recommendedThreads())
+        val ctxSize = body.optInt("ctx", specs.recommendedCtx())
+        val code = LlamaEngine.load(context, f.absolutePath, threads, ctxSize)
+        val json = JSONObject()
+        json.put("status", if (code == 0) "loaded" else "error")
+        json.put("code", code)
+        json.put("model", safeName)
+        json.put("ctx", ctxSize)
+        json.put("threads", threads)
+        return jsonResponse(json)
+    }
+
+    private fun handleLlmUnload(): Response {
+        LlamaEngine.unload()
+        return jsonResponse(JSONObject().put("status", "ok"))
+    }
+
+    private fun handleLlmDownload(session: IHTTPSession): Response {
+        val files = HashMap<String, String>()
+        try { session.parseBody(files) } catch (e: Exception) { }
+        val body = try { JSONObject(files["postData"] ?: "{}") } catch (e: Exception) { JSONObject() }
+        val preset = ModelCatalog.presetById(body.optString("preset", ""))
+            ?: return jsonResponse(llmErrorJson("unknown preset", "invalid_request_error", "bad_preset"))
+        if (ModelStore.downloaded(context, preset)) {
+            return jsonResponse(JSONObject().put("status", "already_downloaded").put("preset", preset.id))
+        }
+        val started = ModelStore.download(context, preset, { _ -> }, { _, _ -> })
+        val json = JSONObject()
+        json.put("status", if (started) "started" else "busy")
+        json.put("preset", preset.id)
+        return jsonResponse(json)
+    }
+
+    private fun handleChatCompletions(session: IHTTPSession): Response {
+        val files = HashMap<String, String>()
+        try { session.parseBody(files) } catch (e: Exception) { }
+        val body = try { JSONObject(files["postData"] ?: "{}") } catch (e: Exception) { JSONObject() }
+        if (!LlamaEngine.available || !LlamaEngine.isLoaded()) {
+            return newFixedLengthResponse(Response.Status.SERVICE_UNAVAILABLE, "application/json",
+                llmErrorJson("no model loaded on phone bridge — load one in the app (Local Model) or POST /llm/load", "server_error", "model_not_loaded").toString())
+        }
+        val loadedName = java.io.File(LlamaEngine.loadedPath ?: "").name
+        val wantModel = body.optString("model", "")
+        if (wantModel.isNotBlank() && wantModel != loadedName) {
+            return newFixedLengthResponse(Response.Status.BAD_REQUEST, "application/json",
+                llmErrorJson("model '$wantModel' is not loaded; loaded model is '$loadedName'", "invalid_request_error", "model_not_loaded").toString())
+        }
+        val msgsArr = body.optJSONArray("messages") ?: JSONArray()
+        val roles = ArrayList<String>()
+        val contents = ArrayList<String>()
+        for (i in 0 until msgsArr.length()) {
+            val m = msgsArr.optJSONObject(i) ?: continue
+            val role = m.optString("role", "user")
+            var content = m.optString("content", "")
+            if (content.isEmpty()) {
+                val parts = m.optJSONArray("content")
+                if (parts != null) {
+                    val sb = StringBuilder()
+                    for (j in 0 until parts.length()) {
+                        val part = parts.optJSONObject(j) ?: continue
+                        if (part.optString("type") == "text") sb.append(part.optString("text", ""))
+                    }
+                    content = sb.toString()
+                }
+            }
+            roles.add(role)
+            contents.add(content)
+        }
+        if (roles.isEmpty()) {
+            return newFixedLengthResponse(Response.Status.BAD_REQUEST, "application/json",
+                llmErrorJson("messages must not be empty", "invalid_request_error", "bad_messages").toString())
+        }
+        val temp = body.optDouble("temperature", 0.7).toFloat().coerceIn(0f, 2f)
+        val topP = body.optDouble("top_p", 0.95).toFloat().coerceIn(0.01f, 1f)
+        val topK = body.optInt("top_k", 40)
+        val maxTokens = body.optInt("max_tokens", 512).coerceIn(1, 2048)
+        val seed = body.optInt("seed", -1)
+        val stream = body.optBoolean("stream", false)
+        val text = LlamaEngine.generate(context, roles.toTypedArray(), contents.toTypedArray(), temp, topP, topK, maxTokens, seed)
+        if (text == null) {
+            return newFixedLengthResponse(Response.Status.INTERNAL_SERVER_ERROR, "application/json",
+                llmErrorJson("generation failed or was stopped", "server_error", "generation_failed").toString())
+        }
+        val counts = LlamaEngine.lastCounts()
+        val promptTokens = if (counts.size > 0) counts[0] else 0
+        val completionTokens = if (counts.size > 1) counts[1] else 0
+        val finishReason = if (completionTokens >= maxTokens) "length" else "stop"
+        val created = (System.currentTimeMillis() / 1000).toInt()
+        if (stream) {
+            fun chunk(delta: JSONObject, finish: String?): String {
+                val choice = JSONObject()
+                choice.put("index", 0)
+                choice.put("delta", delta)
+                choice.put("finish_reason", finish ?: JSONObject.NULL)
+                val o = JSONObject()
+                o.put("id", "chatcmpl-bridge")
+                o.put("object", "chat.completion.chunk")
+                o.put("created", created)
+                o.put("model", loadedName)
+                o.put("choices", JSONArray().put(choice))
+                return "data: " + o.toString() + "\n\n"
+            }
+            val sb = StringBuilder()
+            sb.append(chunk(JSONObject().put("content", text), null))
+            sb.append(chunk(JSONObject(), finishReason))
+            sb.append("data: [DONE]\n\n")
+            return newFixedLengthResponse(Response.Status.OK, "text/event-stream", sb.toString())
+        }
+        val choice = JSONObject()
+        choice.put("index", 0)
+        choice.put("message", JSONObject().put("role", "assistant").put("content", text))
+        choice.put("finish_reason", finishReason)
+        val usage = JSONObject()
+        usage.put("prompt_tokens", promptTokens)
+        usage.put("completion_tokens", completionTokens)
+        usage.put("total_tokens", promptTokens + completionTokens)
+        val json = JSONObject()
+        json.put("id", "chatcmpl-bridge")
+        json.put("object", "chat.completion")
+        json.put("created", created)
+        json.put("model", loadedName)
+        json.put("choices", JSONArray().put(choice))
+        json.put("usage", usage)
+        return jsonResponse(json)
     }
 
     private fun handleDevice(): Response {

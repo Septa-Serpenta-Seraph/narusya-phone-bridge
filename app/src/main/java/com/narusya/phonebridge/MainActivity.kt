@@ -12,6 +12,10 @@ import android.os.Looper
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.TextView
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
+import android.widget.ProgressBar
+import android.widget.Spinner
 import android.view.View
 import java.net.HttpURLConnection
 import java.net.URL
@@ -27,6 +31,17 @@ class MainActivity : Activity() {
     private lateinit var batteryText: TextView
     private lateinit var lastMessage: TextView
     private lateinit var petView: ImageView
+    private lateinit var llmDeviceText: TextView
+    private lateinit var llmSpinner: Spinner
+    private lateinit var llmPresetInfo: TextView
+    private lateinit var llmStatusText: TextView
+    private lateinit var llmProgress: ProgressBar
+    private lateinit var btnLlmDownload: Button
+    private lateinit var btnLlmLoad: Button
+    private lateinit var btnLlmDelete: Button
+    private var llmEvals: List<ModelEvaluation> = emptyList()
+    private var llmSpecs: DeviceSpecs? = null
+    private var llmDownloading: Boolean = false
     private var isServiceRunning = false
     private val handler = Handler(Looper.getMainLooper())
     private val PERMISSIONS = arrayOf(
@@ -161,6 +176,8 @@ class MainActivity : Activity() {
             }
         }
 
+        setupLlmSection()
+
         btnSettings.setOnClickListener {
             showSettingsDialog()
         }
@@ -251,6 +268,131 @@ class MainActivity : Activity() {
                 updateStatus("Service not running", false)
             }
         }
+    }
+
+    private fun fmtGb(bytes: Long): String = String.format(java.util.Locale.US, "%.1f", bytes / 1e9)
+
+    private fun setupLlmSection() {
+        llmDeviceText = findViewById(R.id.llmDeviceText)
+        llmSpinner = findViewById(R.id.llmSpinner)
+        llmPresetInfo = findViewById(R.id.llmPresetInfo)
+        llmStatusText = findViewById(R.id.llmStatusText)
+        llmProgress = findViewById(R.id.llmProgress)
+        btnLlmDownload = findViewById(R.id.btnLlmDownload)
+        btnLlmLoad = findViewById(R.id.btnLlmLoad)
+        btnLlmDelete = findViewById(R.id.btnLlmDelete)
+
+        val specs = DeviceSpecs.capture(this, ModelStore.modelsDir(this))
+        llmSpecs = specs
+        llmEvals = ModelCatalog.recommendations(specs)
+        llmDeviceText.text = "${specs.model} · ${fmtGb(specs.totalRamBytes)} GB RAM · ${specs.cores} cores · ${fmtGb(specs.freeStorageBytes)} GB free\n${specs.soc} · ${specs.abi}"
+        val labels = llmEvals.map { e -> "${e.tier.label} · ${e.preset.displayName} (${fmtGb(e.preset.sizeBytes)} GB)" }
+        llmSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
+        llmSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                refreshLlmUi()
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+
+        btnLlmDownload.setOnClickListener {
+            val preset = selectedPreset() ?: return@setOnClickListener
+            if (ModelStore.downloaded(this, preset)) {
+                llmStatusText.text = "Already downloaded: ${preset.fileName}"
+                return@setOnClickListener
+            }
+            llmDownloading = true
+            llmProgress.visibility = View.VISIBLE
+            llmProgress.isIndeterminate = false
+            llmProgress.max = 100
+            llmProgress.progress = 0
+            refreshLlmUi()
+            ModelStore.download(this, preset,
+                onProgress = { pct -> handler.post {
+                    llmProgress.progress = pct
+                    llmStatusText.text = "Downloading ${preset.displayName}: $pct%"
+                } },
+                onDone = { ok, err -> handler.post {
+                    llmDownloading = false
+                    llmProgress.visibility = View.GONE
+                    llmStatusText.text = if (ok) "Downloaded ${preset.fileName} — tap Load" else "Download failed: ${err ?: "unknown error"}"
+                    refreshLlmUi()
+                } })
+        }
+
+        btnLlmLoad.setOnClickListener {
+            val preset = selectedPreset() ?: return@setOnClickListener
+            val sp = llmSpecs ?: return@setOnClickListener
+            val loadedHere = LlamaEngine.loadedPath != null && java.io.File(LlamaEngine.loadedPath!!).name == preset.fileName
+            if (loadedHere) {
+                Thread { LlamaEngine.unload() }.start()
+                llmStatusText.text = "Unloading ${preset.fileName}…"
+                handler.postDelayed({ refreshLlmUi() }, 1500)
+                return@setOnClickListener
+            }
+            llmStatusText.text = "Loading ${preset.fileName}…"
+            Thread {
+                val code = LlamaEngine.load(this@MainActivity, ModelStore.fileFor(this@MainActivity, preset).absolutePath, sp.recommendedThreads(), sp.recommendedCtx())
+                handler.post {
+                    llmStatusText.text = if (code == 0) "Loaded ${preset.fileName}" else "Load failed (code $code)"
+                    refreshLlmUi()
+                }
+            }.start()
+        }
+
+        btnLlmDelete.setOnClickListener {
+            val preset = selectedPreset() ?: return@setOnClickListener
+            val loadedHere = LlamaEngine.loadedPath != null && java.io.File(LlamaEngine.loadedPath!!).name == preset.fileName
+            if (loadedHere) {
+                llmStatusText.text = "Unload the model before deleting it"
+                return@setOnClickListener
+            }
+            Thread {
+                val ok = ModelStore.delete(this@MainActivity, preset)
+                handler.post {
+                    llmStatusText.text = if (ok) "Deleted ${preset.fileName}" else "Delete failed"
+                    refreshLlmUi()
+                }
+            }.start()
+        }
+        refreshLlmUi()
+    }
+
+    private fun selectedPreset(): ModelPreset? =
+        llmEvals.getOrNull(llmSpinner.selectedItemPosition)?.preset
+
+    private fun refreshLlmUi() {
+        val eval = llmEvals.getOrNull(llmSpinner.selectedItemPosition)
+        val preset = eval?.preset
+        val sp = llmSpecs
+        if (preset != null && sp != null && eval != null) {
+            val dl = ModelStore.downloaded(this, preset)
+            val sb = StringBuilder()
+            sb.append(preset.fileName).append("\n")
+            sb.append(eval.reason).append("\n")
+            sb.append("Est. RAM ${fmtGb(eval.estBytes)} GB · ctx ${minOf(sp.recommendedCtx(), preset.trainedCtx)} · ${sp.recommendedThreads()} threads")
+            if (dl) sb.append("\nDownloaded ✓")
+            llmPresetInfo.text = sb.toString()
+        }
+        val loadedPath = LlamaEngine.loadedPath
+        val loadedName = if (loadedPath != null) java.io.File(loadedPath).name else null
+        val isLoadedHere = preset != null && loadedName == preset.fileName
+        val dlNow = preset != null && ModelStore.downloaded(this, preset)
+        if (!LlamaEngine.available) {
+            llmStatusText.text = "Native engine unavailable in this build"
+        } else if (!llmDownloading) {
+            llmStatusText.text = when {
+                isLoadedHere -> "Loaded: ${preset!!.fileName}"
+                loadedName != null -> "Loaded: $loadedName"
+                dlNow -> "Downloaded — tap Load"
+                else -> "Not downloaded"
+            }
+        }
+        btnLlmDownload.isEnabled = preset != null && !dlNow && !llmDownloading
+        btnLlmDownload.text = if (llmDownloading) "Downloading…" else "Download"
+        btnLlmLoad.isEnabled = dlNow && !llmDownloading
+        btnLlmLoad.text = if (isLoadedHere) "Unload" else "Load"
+        btnLlmDelete.isEnabled = dlNow && !isLoadedHere && !llmDownloading
     }
 
     private fun startPetAnimation() {
