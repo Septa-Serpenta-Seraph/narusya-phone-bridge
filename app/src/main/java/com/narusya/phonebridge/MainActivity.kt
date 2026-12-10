@@ -78,6 +78,23 @@ class MainActivity : Activity() {
         getSharedPreferences("pet_settings", MODE_PRIVATE).edit().putString("current_pet_state", state.name).apply()
         refreshWidgets()
         if (!petEnabled) return
+        val useCustom = getSharedPreferences("pet_settings", MODE_PRIVATE).getBoolean("custom_avatar", true)
+        if (useCustom) {
+            when (state) {
+                PetState.IDLE -> petView.setBackgroundResource(R.drawable.nar_idle)
+                PetState.EXCITED -> {
+                    petView.setBackgroundResource(R.drawable.nar_excited)
+                    handler.postDelayed({
+                        if (currentPetState == PetState.EXCITED) {
+                            setPetState(PetState.IDLE)
+                        }
+                    }, 3000)
+                }
+                PetState.THINKING -> petView.setBackgroundResource(R.drawable.nar_thinking)
+                PetState.SLEEPING -> petView.setBackgroundResource(R.drawable.nar_sleeping)
+            }
+            return
+        }
         when (state) {
             PetState.IDLE -> {
                 petView.setBackgroundResource(R.drawable.pet_idle)
