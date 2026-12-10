@@ -8,7 +8,7 @@ Includes an animated desk pet (Cissia from Zenless Zone Zero, serpent form) at n
 
 - **HTTP API** — device info, battery, SMS (read/send), files, apps, notifications, open apps, clipboard, vibrate, toast, location, camera, calls, speech
 - **Location history** — records location fixes about once a minute (deduped) so the agent can read back a trail
-- **Animated desk pet** — Cissia (serpent form), driven by live gateway state: working, waiting on you, resting, or away
+- **Animated desk pet** — Narusya herself (chibi lamia sprite pack drawn by Zarza), driven by live gateway state: working, waiting on you, resting, or away
 - **Home screen widget** — her face, current gateway status, and last logged location. Tap to open the app
 - **Self-updater** — checks for new releases on launch and offers to install them in place. See the fork caveat under *Updates & forks*
 - **Auto-start** — launches on boot, and brings the service up whenever you open the app (unless you deliberately stopped it)
